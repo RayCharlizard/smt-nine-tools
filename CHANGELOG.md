@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3 — unreleased
+
+**If you inserted dialogue with an earlier version, run `insert` again from the original scripts.** Earlier versions damaged any script in which a string changed length.
+
+### mgs_tool.py
+
+- **Fixed: `insert` corrupted scripts.** The parser was two bytes off, so each new length was written to the wrong string. The engine finds strings by these lengths. `roundtrip` missed it because it never changed a string.
+- **Renamed placeholders** to what the engine does with them. `{br}` was never a line break; it is the item name.
+
+  | Old | New |
+  |---|---|
+  | `{var}` | `{demon}` |
+  | `{var7}` | `{price}` |
+  | `{var9}` | `{race}` |
+  | `{br}` | `{item}` |
+  | `{varb}` | `{count}` |
+
+- `insert` accepts several JSON files, so a translation can be split into batches.
+- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, control codes at odd offsets, plain `%` and stray `{`.
+- Translations can contain Japanese and full-width characters.
+
+### xbe_tool.py
+
+- New `halfwidth` command applies the 2-byte patch.
+- `insert` accepts several JSON files and is all-or-nothing. It also checks that `%s`-style codes are kept, and refuses an XBE that doesn't hold the original strings.
+- Extraction drops about 90 strings of noise, no longer includes stray bytes from neighbouring data, and counts the padding after a string as usable space.
+- Removed `stats` and the category, quality and coherence fields.
+
+### font_patch.py
+
+- `patch` replaces `patch-f24` and `patch-f18`, and recognises the font by itself. `decode-page` no longer needs a tile size.
+- Letters share a baseline and have the dark outline of the original dialogue font.
+- Removed `preview`.
+
+### Documentation
+
+- Corrected throughout against the game files and the disassembled engine. In particular, "halfwidth" text is 4 pixels narrower, not half the width.
+
+`extract` no longer overwrites an existing file. JSON from earlier versions still works, apart from the renamed placeholders and about 110 XBE entries, mostly skill names, that included stray bytes. `insert` reports both.
+
 ## 0.2 — 2026-04-19
 
 Regression test suite plus two small fixes surfaced while re-validating 0.1. No format or CLI changes — existing JSON extracts and patched binaries remain compatible.

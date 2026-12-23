@@ -1,125 +1,103 @@
-# SMT Nine Script Format (.mgs / .mgp)
+# Script format (.mgs / .mgp)
 
-Complete binary format specification for the game's dialogue script files, reverse-engineered from the 86 script files in `Media/Script/` and `Media/Scriptf/`.
+Dialogue lives in `Media/Script/` (male route) and `Media/Scriptf/` (female route), 43 files each. Everything here was checked against all 1,780 sub-scripts in the 86 files. All integers are little-endian.
 
-## Container Format (.mgp)
+## Files
 
-MGP files are containers holding multiple named sub-scripts.
-
-```
-Offset 0:    7E 00          (magic)
-Offset 2:    uint16 LE      entry_count
-Offset 4:    entry_count × uint32 LE offsets
-```
-
-Each offset points to a named sub-script entry. Null entries use a self-referencing value (the offset equals the position of the offset field itself: `4 + index * 4`).
-
-Real entries at the pointed-to offset:
+An `.mgs` file is a single sub-script. An `.mgp` file is a container of named sub-scripts:
 
 ```
-Offset 0:    uint8          name_length
-Offset 1:    name_length bytes   ASCII name
-             0x00           null terminator
-             [sub-script binary data]
+0    7E 00
+2    uint16              entry count
+4    uint32 × count      file offset of each entry
 ```
 
-## Standalone Format (.mgs)
-
-MGS files contain a single sub-script with no container wrapper. The binary data starts directly at offset 0.
-
-## Sub-Script Binary Format
+An unused entry holds its own position (`4 + index * 4`). Every other entry is:
 
 ```
-Offset 0:    7E 00          (magic)
-Offset 2:    uint32 LE      off1    (section 1 offset, relative to magic)
-Offset 6:    uint32 LE      off2    (section 2 offset — TEXT)
-Offset 10:   uint32 LE      off3    (section 3 offset)
-Offset 14:   uint32 LE      off4    (section 4 offset)
-Offset 18:   [code bytes from 18 to off1]
-             [section 1: off1 to off2]    — binary data
-             [section 2: off2 to off3]    — ALL TRANSLATABLE TEXT
-             [section 3: off3 to off4]    — binary data
-             [section 4: off4 to end]     — binary data
+uint8     name length, including the terminator
+bytes     ASCII name, NUL-terminated
+...       sub-script, up to the next entry or the end of the file
 ```
 
-All offsets are relative to the position of the `7E 00` magic marker for the sub-script (not the file start, which matters for MGP entries).
-
-## Section 2 — Text Strings
-
-This is where all translatable dialogue lives.
+## Sub-scripts
 
 ```
-Offset 0:    uint16 LE      string_count
-Offset 2:    uint16 LE      extra (purpose unknown — MUST be preserved on rebuild)
-Offset 4:    string_count bytes    metadata (one byte per string)
-             string_count null-terminated Shift-JIS strings (sequential)
+0    7E 00
+2    uint32 × 4          offsets of sections 1–4
+18   code
+     section 1           labels
+     section 2           text
+     section 3           jump targets: sub-script names
+     section 4           jump targets: labels
 ```
 
-**Critical detail:** The header is 4 bytes (uint16 count + uint16 extra), not 2. Getting this wrong causes all MGP rebuilds to produce corrupted files.
+Section offsets are relative to the sub-script's own `7E 00`, not to the file.
 
-Strings are **variable-length, null-terminated, and packed sequentially**. There are no fixed-size slots and no pointer table — the game reads strings sequentially using `string_count` and the null terminators. This means translated strings can be any length without breaking the format; section offsets are recomputed during rebuild.
+### String tables
 
-### Metadata Bytes
+Sections 2, 3 and 4 share one layout:
 
-Each string has one metadata byte. The value typically equals `byte_length_of_string + 1` (including the null terminator), but this is not strictly enforced for all entries. When inserting translations, the metadata byte should be updated to reflect the new string length.
+```
+uint16           string count
+uint8 × count    length of each string, including the terminator
+uint16           total length of all the strings, modulo 65536
+...              NUL-terminated strings, back to back
+```
 
-### Control Codes
+- **Section 2** holds all the dialogue, as Shift-JIS (code page 932).
+- **Sections 3 and 4** always have the same count. Entry *n* of each forms a pair: a sub-script, and a label inside it.
 
-All control codes are 2-byte `FF xx` sequences embedded within the string data:
+Section 1 adds the labels' code offsets:
 
-| Placeholder | Bytes | Occurrences | Meaning |
-|-------------|-------|-------------|---------|
+```
+uint16           label count
+uint16           size of the offset array (count * 4)
+uint32 × count   code offset, relative to the sub-script
+uint8 × count    length of each name, including the terminator
+uint16           total length of all the names
+...              NUL-terminated names
+```
+
+### Changing text
+
+The engine finds each string by adding up the lengths before it; it never scans for terminators. Replacing a string therefore means updating its length byte, the offsets of sections 3 and 4, and the offsets of all later entries in an `.mgp`. The engine skips the total, but `mgs_tool.py` keeps it correct. It already wraps in the 16 numbered `aku` files of each route, which hold 67–93 KB of text.
+
+Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E32F`):
+
+- **126 bytes per string.** The length is a signed byte that includes the terminator. The longest original string is 46 bytes.
+- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes.
+- **No plain `%`.** Dialogue is used as a `printf` format string. Write the full-width `％`.
+- **63 bytes for some strings.** Two script opcodes (`0x42`, `0x4E`) expand text into 64-byte slots. These are probably dialogue choices. `mgs_tool.py` cannot tell which strings they use, so it does not check this.
+
+It enforces the first three.
+
+A dialogue line has room for about 28 Latin characters with the [halfwidth patch](HALFWIDTH_SYSTEM.md), or 23 without. There is no line-break code: each line on screen is its own string.
+
+## Control codes
+
+| Placeholder | Bytes | Uses (male route) | Meaning |
+|---|---|---:|---|
 | `{surname}` | `FF 01` | 324 | Player surname |
 | `{name}` | `FF 02` | 784 | Player given name |
-| `{var}` | `FF 04` | 15,998 | Generic variable (item name, demon name, count) |
-| `{var7}` | `FF 07` | 268 | Named entity variable |
-| `{var9}` | `FF 09` | 24 | Race/type name variable |
-| `{br}` | `FF 0A` | 268 | Line break |
-| `{varb}` | `FF 0B` | 135 | Variable B |
+| `{demon}` | `FF 04` | 15,998 | Demon name |
+| `{price}` | `FF 07` | 268 | Price |
+| `{race}` | `FF 09` | 24 | Demon race |
+| `{item}` | `FF 0A` | 268 | Item name |
+| `{count}` | `FF 0B` | 135 | Item quantity |
 
-The extraction tool converts these to `{placeholder}` text in JSON output; the insertion tool converts them back to `FF xx` bytes.
+`mgs_tool.py` writes any byte it can't show as text as `{xHH}`. The original scripts contain none.
 
-## File Inventory
+## Contents
 
-**Media/Script/** contains the male protagonist route (43 files, 235,741 strings). **Media/Scriptf/** mirrors it for the female protagonist (43 files, 235,451 strings) with roughly 100K overlapping strings.
+The male route has 235,741 strings and the female route 235,451. They share 78,050 distinct strings; the male route has 87,599 distinct strings and the female route 88,129.
 
-### By Content Type
+| Files | Contents | Strings (male route) |
+|---|---|---:|
+| `EVE`, `RL` | Story events, real-world scenes | 15,647 |
+| `M??` area files | Residents and shops | 18,365 |
+| `M??` area files, `NAVI_COM_*` sub-scripts | Navigator commentary | 97,820 |
+| `aku_00`–`aku_15`, `aku_teki`, `aku_yuko` | Demon negotiation | 103,614 |
+| `ride_on`, `ride_off`, `ride_exit` | Transport | 291 |
 
-| Category | Files | Strings | % of Total |
-|----------|-------|---------|------------|
-| Story dialogue | EVE.mgp, MAK.mgp, MSJ.mgp, RL.mgp | ~45,400 | 19.2% |
-| Navigator commentary | NAVI_COM sub-scripts in M-prefix files | ~74,000 | 31.4% |
-| Location NPC dialogue | M-prefix files (non-NAVI sub-scripts) | ~12,000 | 5.1% |
-| Demon negotiation | 18 aku_*.mgs files | ~103,600 | 43.9% |
-| Transport | ride_on/off/exit.mgs | ~290 | 0.1% |
-| Route variants | 7 *RE.mgp files | ~4 | ~0% |
-
-### By File
-
-| File(s) | Type | Sub-scripts | Strings | Notes |
-|---------|------|-------------|---------|-------|
-| EVE.mgp | Story | 236 | — | Main story/event script |
-| MAK.mgp | Story | 136 | — | Story script |
-| MSJ.mgp | Story | 337 | — | Story script |
-| RL.mgp | Story | 51 | — | "Real Life" (real world) script |
-| MRP.mgp | Location | 33 | 14,531 | Royal Palace |
-| MIK.mgp | Location | 33 | 12,627 | Ikebukuro |
-| MSN.mgp | Location | 33 | 12,338 | Shinagawa |
-| MSB.mgp | Location | 40 | 11,895 | Shibuya |
-| MKJ.mgp | Location | 36 | 11,689 | Kichijoji |
-| MHA.mgp | Location | 32 | 11,450 | Hierarchy |
-| MUE.mgp | Location | 32 | 11,148 | Ueno |
-| MGA.mgp | Location | 28 | 666 | Gaia |
-| MMA.mgp | Location | 13 | 106 | Minor area |
-| MWM.mgp | Location | 1 | 25 | World Map |
-| aku_00–aku_15.mgs | Demon | 1 each | ~6K–12K each | Demon negotiation |
-| aku_teki.mgs | Demon | 1 | — | Enemy demon text |
-| aku_yuko.mgs | Demon | 1 | — | Special demon text |
-
-## Translation Strategy Notes
-
-**Display width:** With halfwidth rendering enabled, English characters occupy half the pixel width of Japanese kanji. Each dialogue line holds approximately 20–22 halfwidth ASCII characters. Since there are no fixed byte slots, overflow is handled by abbreviation, `{br}` line splitting, or rewording — never by truncating meaning.
-
-**Dual routes:** Both Script/ and Scriptf/ need translation for full game coverage. The ~100K overlapping strings mean significant work can be reused.
-
-**Demon negotiation:** The 103K demon negotiation strings (44% of all text) follow formulaic patterns tied to 17 demon personality types. Pattern-based or template-driven translation may be more efficient than individual string translation for this category.
+Area codes: `MAK` Akihabara, `MGA` Gaia, `MHA` Harajuku, `MIK` Ikebukuro, `MKJ` Kichijoji, `MMA` Makai (demon world), `MRP` Roppongi, `MSB` Shibuya, `MSJ` Shinjuku, `MSN` Shinagawa, `MUE` Ueno, `MWM` world map. `MTK` has no text. The seven `*RE.mgp` files hold four strings between them.
