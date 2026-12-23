@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.3 — 2026-12-23
+
+**If you inserted dialogue with an earlier version, run `insert` again from the original scripts.** Earlier versions damaged any script in which a string changed length.
+
+### Half-width English
+
+- **Text is now really half-width:** 46 letters per dialogue line instead of 23. The earlier 2-byte patch only took 4 px off each letter, for about 28 per line.
+- New `halfwidth_patch.py` applies the code patch. Start from an XBE without the 2-byte patch.
+- It also fixes what broke with one byte per letter: a crash after lines of odd length, control codes at odd offsets, text missing from the message log, and centring by the wrong line.
+- The hero's name is entered on an English keyboard, stored at half width and shown given name first. Names in old saves are converted when loaded.
+- Some columns and boxes have more room for English labels.
+- `font_patch.py patch` now adds a half-width glyph for every ASCII character, including punctuation, and is **required** with the code patch. It replaces `patch-f24` and `patch-f18`, and writes new files beside the original fonts.
+- The original glyphs and all Japanese text stay as they are. Centred and right-aligned English is now measured correctly.
+
+### mgs_tool.py
+
+- **Fixed: `insert` corrupted scripts.** The parser was two bytes off, so each new length was written to the wrong string. The engine finds strings by these lengths. `roundtrip` missed it because it never changed a string.
+- **Renamed placeholders** to what the engine does with them. `{br}` was never a line break; it is the item name.
+
+  | Old | New |
+  |---|---|
+  | `{var}` | `{demon}` |
+  | `{var7}` | `{price}` |
+  | `{var9}` | `{race}` |
+  | `{br}` | `{item}` |
+  | `{varb}` | `{count}` |
+
+- `insert` accepts several JSON files, so a translation can be split into batches.
+- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, control codes at odd offsets, plain `%` and stray `{`.
+- Translations can contain Japanese and full-width characters.
+
+### xbe_tool.py
+
+- `insert` accepts several JSON files and is all-or-nothing. It also checks that `%s`-style codes are kept and that line breaks are `\r\n`, and refuses an XBE that doesn't hold the original strings.
+- **Longer translations:** `insert` moves a string that no longer fits to free space, if it can find everything that refers to it.
+- One-character labels such as 力 are extracted.
+- Extraction drops about 90 strings of noise, no longer includes stray bytes from neighbouring data, and counts the padding after a string as usable space.
+- Removed `stats` and the category, quality and coherence fields.
+
+### font_patch.py
+
+- `decode-page` no longer needs a tile size.
+- Glyphs share a baseline and have the dark outline of the original dialogue font, instead of black boxes.
+- Removed `preview`.
+
+### Documentation
+
+- Corrected throughout against the game files and the disassembled engine.
+
+`extract` no longer overwrites an existing file. JSON from earlier versions still works, apart from the renamed placeholders and about 110 XBE entries, mostly skill names, that included stray bytes. `insert` reports both.
+
 ## 0.2 — 2026-04-19
 
 Regression test suite plus two small fixes surfaced while re-validating 0.1. No format or CLI changes — existing JSON extracts and patched binaries remain compatible.

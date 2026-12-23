@@ -1,155 +1,120 @@
-# SMT Nine Halfwidth Rendering System
+# Half-width text
 
-SMT Nine's rendering engine contains a complete three-layer system for rendering Latin characters at half the width of Japanese kanji. This system was built during development but only partially activated in the shipping game — it works for battle UI text but is gated off for the main dialogue system. Enabling it requires a 2-byte patch to the game executable.
+SMT Nine converts ASCII to full-width characters, so each English letter takes as much room as a kanji. The halfwidth patch gives ASCII its own glyphs and half the advance:
 
-This document covers each layer of the system, the patch to enable it, and the font texture modifications needed for proper halfwidth glyphs.
+| Text | Kanji | ASCII, original | ASCII, patched |
+|------|-------|-----------------|----------------|
+| Dialogue (`sys_f24.xpr`) | 22 px | 22 px | 11 px |
+| Most UI (`sys_f18.xpr`) | 18 px | 18 or 14 px | 9 px |
 
-## Layer 1: sysfont.tbl — Character Table
+A kanji is two bytes and an ASCII character one, so text now takes the same width per byte in either language. The longest original dialogue lines are 23 characters (506 px), which is room for 46 letters.
 
-**File:** `Media/SysFont/sysfont.tbl` (22,060 bytes)
+Addresses are for the Japanese retail `default.xbe` (SHA-256 `6c249401…4150deac`).
 
-The font table contains two independent sections, one for each font file:
+## How the engine draws a string
 
-| Section | Offset | Byte-Count Header | Entries | Font File | Tiles/Page | Grid |
-|---------|--------|-------------------|---------|-----------|-----------|------|
-| 1 | 0x0000 | 14,114 bytes | 7,057 | sys_f18.xpr (18pt) | 28×28=784 | 784×9=7,056 tiles |
-| 2 | 0x3726 | 7,938 bytes | 3,969 | sys_f24.xpr (24pt) | 21×21=441 | 441×9=3,969 tiles |
+The renderer is at `0x15118B`.
 
-Each section starts with a 4-byte header: a little-endian uint16 byte-count followed by a uint16 "extra" value (purpose unknown, preserved on rebuild). The body is a sequence of 2-byte big-endian Shift-JIS character codes. Both sections begin with the same kanji sequence (亜, 唖, 娃...) but section 2 is shorter.
+1. The text is expanded with `vsnprintf` into a 520-byte buffer. Dialogue is passed as the format string itself, so a plain `%` is read as a format code. Use the full-width `％`.
+2. **Measuring** (`0x151241`–`0x1513C8`): the text is split into characters and its width added up for centring and right-alignment. ASCII bytes are converted to full-width Shift-JIS through a lookup table (`A` → `Ａ`).
+3. **Drawing** (`0x1514B2`–`0x151870`): each character is looked up in the font as `0xFF0000 | code`, drawn as a whole tile, and followed by the advance.
 
-**Marker system:** Section 1 (sys_f18) contains ZN (0x5A4E) and HN (0x484E) marker entries that switch between fullwidth and halfwidth mode. The parser at XBE VA 0x151AF3 checks for these markers:
-- ZN (0x5A4E) → sets fullwidth mode (characters flagged with `0xFF0000`)
-- HN (0x484E) → sets halfwidth mode (characters flagged with `0xFE0000`)
+A line break is `\r\n`. With a lone `\n`, the engine drops an ASCII character in front of it.
 
-**Section 2 (sys_f24) has NO markers.** All entries are fullwidth. Halfwidth rendering for this font is controlled entirely by the runtime lookup (Layer 2).
+The font follows the glyph size: `sys_f24` above 18 px, otherwise `sys_f18`.
 
-**Separator entries:** 276 entries in section 2 have the value 0x2E2E. These advance the tile grid position (consuming a tile slot) but do not create character map entries. ZN/HN markers, when present, are skipped entirely — no tile allocated.
+### The engine's own "halfwidth"
 
-### Latin Character Positions
+If a draw call sets flag `0x10`, characters found in a table of 259 codes (Latin, digits, katakana, symbols) advance **4 px less** and use the glyph `0xFE0000 | code` if there is one. Many UI draws set the flag; dialogue does not.
 
-**Section 2 (sys_f24)** — Entries 3102–3163 → page 7:
-- 0-9: row 0, cols 15–20 + row 1, cols 0–3 (entries 3102–3111)
-- A-Z: row 1, cols 4–20 + row 2, cols 0–8 (entries 3112–3137)
-- a-z: row 2, cols 9–20 + row 3, cols 0–13 (entries 3138–3163)
+Versions before 0.3 only turned this on everywhere, by replacing the jump at `0x151537` with NOPs. That made dialogue letters 18 px wide instead of 22, not half.
 
-**Section 1 (sys_f18)** — Entries 6909–6970 (tiles 6908–6969) → page 8:
-- 0-9: row 22, cols 20–27 + row 23, cols 0–1 (tiles 6908–6917)
-- A-Z: row 23, cols 2–27 (tiles 6918–6943)
-- a-z: row 24, cols 0–25 (tiles 6944–6969)
+## The patch
 
-## Layer 2: XBE Halfwidth Character Table
+[`halfwidth_patch.py`](../tools/halfwidth_patch.py) makes every change in place and holds the commented assembly. The half width itself takes two blocks of code and three file names:
 
-**Location:** VA 0x3384A8 (file offset 0x327048)
+| VA | File offset | Bytes | Change |
+|----|-------------|-------|--------|
+| `0x151343` | `0x141343` | 39 | Measuring: ASCII character *c* gets the code `0xF000 \| c` instead of its full-width code, and adds half the advance |
+| `0x151533` | `0x141533` | 54 | Drawing: codes from `0xF000` up advance by half. The table search that was here still works as before, in fewer bytes |
+| `0x338488`, `0x338494`, `0x3388E4` | `0x327028`, `0x327034`, `0x327484` | 1–4 | Load `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl` instead of `sys_f24.xpr`, `sys_f18.xpr` and `sysfont.tbl` |
 
-A flat array of 259 two-byte Shift-JIS character codes listing every character eligible for halfwidth rendering:
+No Shift-JIS character uses the codes `0xF020`–`0xF07E`, so Japanese text takes the same path as before. The fonts need glyphs for them, which [`font_patch.py`](FONT_SYSTEM.md) adds.
 
-| Range | Count | Characters |
-|-------|-------|------------|
-| Latin uppercase | 26 | A–Z |
-| Latin lowercase | 26 | a–z |
-| Digits | 10 | 0–9 |
-| Katakana | 86 | ア–ン + small kana |
-| Symbols | 111 | Punctuation, brackets, operators |
+The new file names matter because the game copies some files, including `sys_f18.xpr`, to its hard disk cache (`Z:`) and prefers the copy. On a console that had run the original game, a patched `sys_f18.xpr` would be ignored.
 
-**Notably absent:** Hiragana. This means enabling halfwidth globally will affect katakana spacing in Japanese text but NOT hiragana or kanji — they remain fullwidth regardless of the flag state.
+Numbers that the game prints itself are ASCII too, so they also become half-width.
 
-The renderer at VA 0x151539–0x151567 performs a linear scan of this table to determine if a character should be rendered halfwidth.
+### One byte per letter
 
-## Layer 3: Rendering Flag Gate
+The rest of the patch corrects code that takes every character for two bytes:
 
-**Location:** VA 0x151533 (file offset 0x141533)
+| VA | Problem in the original | Now |
+|----|-------------------------|-----|
+| `0x14E351` | Control codes such as `{name}` are ignored at odd offsets | Found at any offset |
+| `0x14E41E`, `0x152427` | A dialogue line with an odd number of bytes crashes the game, which runs past its line break | The end is found |
+| `0x15204D` | The message log loses the rest of a message after such a line | Rewritten for both kinds of text |
+| `0x15140F` | Centring ignores the width of the last line | All lines count |
 
-```asm
-test byte ptr [ebp+0x74], 0x10    ; Check if bit 0x10 is set
-je  +0x47                          ; If NOT set, skip halfwidth lookup
-; ... halfwidth table lookup code ...
-```
+### The hero's name
 
-When bit 0x10 of `[ebp+0x74]` is set, the halfwidth character table (Layer 2) is consulted. Matching characters receive the `0xFE0000` flag (halfwidth). Non-matching characters receive `0xFF0000` (fullwidth).
+Surname (`0x587654`) and given name (`0x58765E`) hold up to 8 bytes and a terminator each: 4 kanji, or now 8 letters.
 
-When bit 0x10 is NOT set, the jump is taken and ALL characters default to fullwidth (`0xFF0000`), regardless of whether they appear in the halfwidth table.
+- **Entry:** the keyboard has a page of capitals and a page of small letters instead of five of kana and symbols. X switches between them.
+- **Display:** the full name is printed as given name, space, surname.
+- **Old saves:** full-width letters in the names are converted when a save is loaded or listed. Japanese names stay as they are.
 
-**In the shipping game**, this flag is set for battle UI contexts but NOT for the main dialogue system. This is why MrRichard999's ASCII replacements in the XBE showed fullwidth letters in dialogue — the characters were there but the halfwidth rendering wasn't being applied.
+### Layout
 
-## The Patch
+About 30 coordinates move columns, mostly by 9 px, where English labels need more room than one or two kanji: gear in shops and fusion, building speeds, and Yes / No when saving. Two number formats lose a space, and the shops' status window a stray `+` that the original game shows as `6++ 4`.
 
-**File offset 0x141537:** Change `74 47` to `90 90`
+## sysfont.tbl
 
-This replaces the `je +0x47` (conditional jump) with two NOP instructions. The `test` instruction at 0x141533 still executes but its result is ignored — execution always falls through to the halfwidth table lookup.
+`Media/SysFont/sysfont.tbl` (22,060 bytes) maps characters to font tiles. It has one section per font, each a `uint32` byte count followed by big-endian Shift-JIS codes in tile order.
 
-**Effect:** Every text rendering context now consults the halfwidth character table. Latin letters, digits, katakana, and symbols render at half width. Hiragana and kanji are unaffected (they aren't in the table).
+| Section | Offset | Bytes | Entries | Font |
+|---------|--------|-------|---------|------|
+| 1 | `0x0000` | 14,114 | 7,057 | `sys_f18.xpr` |
+| 2 | `0x3726` | 7,938 | 3,969 | `sys_f24.xpr` |
 
-**Side effect:** Katakana in Japanese text will also render halfwidth. This is only relevant if displaying mixed Japanese/English text in the same context, which the translation doesn't need to do.
+Three codes are special:
 
-## Font Texture Modifications
+| Code | Effect | Uses a tile |
+|------|--------|-------------|
+| `HN` | Following entries are halfwidth (`0xFE0000`) | No |
+| `ZN` | Following entries are full-width (`0xFF0000`), the default | No |
+| `..` | Empty tile | Yes |
 
-The XBE patch alone isn't sufficient — the original Latin glyphs in the font textures are designed for fullwidth rendering (17–20px wide in a 24px tile). At halfwidth, they'd be horizontally compressed. The font textures need replacement glyphs designed for halfwidth display.
+Section 1 contains a single `HN`, at entry 6886. The 170 entries after it are separate halfwidth glyphs for Latin letters, digits, katakana and some symbols. Section 2 has no markers, so a 4 px reduction there squeezes the full-width tile instead. `ZN` is supported but never used.
 
-### Replacement Glyphs
+## Address reference
 
-For both font files, the 62 Latin characters (0-9, A-Z, a-z) are replaced with halfwidth-designed glyphs:
+File offsets depend on the section:
 
-| Font | Tile Pitch | Replacement Font | Size | Glyph Width | Target Page |
-|------|-----------|-----------------|------|-------------|-------------|
-| sys_f24.xpr | 24px | DejaVu Sans Mono Bold | 18pt | ~11px | Page 7 |
-| sys_f18.xpr | 18px | DejaVu Sans Mono Bold | 13pt | ~8px | Page 8 |
+| Section | VA | File | VA − file |
+|---------|----|------|-----------|
+| `.text` | `0x011000`–`0x25DA34` | `0x001000`–`0x24DA34` | `0x10000` |
+| `.rdata` | `0x317460`–`0x37BE84` | `0x306000`–`0x36AA14` | `0x11460` |
+| `.data` | `0x37BEA0`–`0x6E1620` | `0x36B000`–`0x5242E4` | `0x10EA0` |
 
-Glyphs are rendered with color RGB(197, 198, 222) to match the existing font brightness, left-aligned within the tile, with transparent backgrounds. The DXT1 texture compression uses 1-bit alpha mode for tiles with mixed opaque/transparent pixels.
+| VA | File offset | Code |
+|----|-------------|------|
+| `0x150C68` | `0x140C68` | Load a font texture (0 = `sys_f18`, 1 = `sys_f24`) |
+| `0x150F3C` | `0x140F3C` | Set glyph size and advance |
+| `0x15118B` | `0x14118B` | Draw a string |
+| `0x15130F` | `0x14130F` | Measure an ASCII character |
+| `0x151533` | `0x141533` | Test flag `0x10` and search the halfwidth table |
+| `0x1515A8` | `0x1415A8` | Choose the `0xFE0000` or `0xFF0000` glyph key |
+| `0x15197A` | `0x14197A` | Load and parse `sysfont.tbl` |
+| `0x1522F2` | `0x1422F2` | Draw the dialogue window |
 
-### XPR0 Texture Format
-
-**Header:** Magic "XPR0" (4 bytes) + total file size (uint32 LE) + header size/data offset (uint32 LE). Resource headers at offset 12, each 20 bytes.
-
-**D3D format word bit layout:**
-- Bits 8–15: pixel format (0x0C = DXT1, 0x0F = DXT5, 0x04 = A4R4G4B4)
-- Bits 20–23: log2(width)
-- Bits 24–27: log2(height)
-
-**SysFont textures use LINEAR layout** (not Morton-swizzled). This is important — `font.xpr` and `font2.xpr` (the battle fonts) use Morton swizzling, but the SysFont files do not. Always check format before decoding.
-
-## XBE Address Reference
-
-**VA-to-file-offset conversion depends on the XBE section.** The simple rule `file = VA − 0x10000` only applies to `.text` (code). Data sections have different mappings:
-
-| Section | VA Range | File Range | Formula |
-|---------|----------|-----------|---------|
-| .text | 0x011000–0x25DA34 | 0x001000–0x24DA34 | file = VA − 0x10000 |
-| .rdata | 0x317460–0x37BE84 | 0x306000–0x36AA14 | file = VA − 0x11460 |
-| .data | 0x37BEA0–0x6E1620 | 0x36B000–0x5242E4 | file = VA − 0x10EA0 |
-
-### Key Code Addresses
-
-| VA | File Offset | Function |
-|----|-------------|----------|
-| 0x150C70 | 0x140C70 | Font file selection (ESI=0 → sys_f18, ESI≠0 → sys_f24) |
-| 0x151980 | 0x141980 | sysfont.tbl loading and parsing |
-| 0x151AE4 | 0x141AE4 | Font table entry loop |
-| 0x151AF3 | 0x141AF3 | ZN marker check → set fullwidth mode |
-| 0x151B06 | 0x141B06 | HN marker check → set halfwidth mode |
-| 0x151B5D | 0x141B5D | Fullwidth flag application: `or eax, 0xFF0000` |
-| 0x151B64 | 0x141B64 | Halfwidth flag application: `or eax, 0xFE0000` |
-| **0x151533** | **0x141533** | **Halfwidth gate: `test [ebp+0x74], 0x10`** |
-| 0x151539 | 0x141539 | Halfwidth table lookup start |
-| 0x151567 | 0x141567 | Halfwidth table lookup end |
-| 0x1515A8 | 0x1415A8 | Render-path halfwidth flag: `or eax, 0xFE0000` |
-| 0x1515AF | 0x1415AF | Render-path fullwidth default: `or eax, 0xFF0000` |
-
-### Key Data Addresses
-
-| VA | File Offset | Contents |
-|----|-------------|----------|
-| 0x3384A8 | 0x327048 | Halfwidth character table (259 × 2 bytes) |
-| 0x338488 | 0x327028 | "sys_f24.xpr" filename string |
-| 0x338494 | 0x327034 | "sys_f18.xpr" filename string |
-| 0x3388E4 | 0x327484 | "sysfont.tbl" filename string |
-| 0x346BA8 | 0x335748 | Halfwidth cursor advance: 4.0 (float) |
-| 0x31B57C | 0x30A11C | Texture dimension divisor: 512.0 (float) |
-
-### Font Loading Constants
-
-| VA | File Offset | Value | Purpose |
-|----|-------------|-------|---------|
-| 0x3339D8 | 0x322578 | 28.0 | sys_f18 tiles per row |
-| 0x3319B0 | 0x320550 | 21.0 | sys_f24 tiles per row |
-| 0x31E3E8 | 0x30CF88 | 18.0 | sys_f18 tile pitch (px) |
-| 0x32156C | 0x31010C | 24.0 | sys_f24 tile pitch (px) |
+| VA | File offset | Data |
+|----|-------------|------|
+| `0x3384A8` | `0x327048` | Halfwidth table |
+| `0x3386B0` | `0x327250` | ASCII and halfwidth katakana → full-width codes |
+| `0x346B0C` | `0x3356AC` | 0.5, used by the patch |
+| `0x346BA8` | `0x335748` | 4.0, the engine's halfwidth reduction (shared by unrelated code; do not edit in place) |
+| `0x31E3E8` | `0x30CF88` | 18.0, `sys_f18` tile pitch |
+| `0x32156C` | `0x31010C` | 24.0, `sys_f24` tile pitch |
+| `0x3339D8` | `0x322578` | 28.0, `sys_f18` tiles per row |
+| `0x3319B0` | `0x320550` | 21.0, `sys_f24` tiles per row |

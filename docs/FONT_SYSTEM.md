@@ -1,121 +1,69 @@
-# SMT Nine Font System
+# Fonts
 
-Technical reference for the game's font texture files, tile layout, and the XPR0 texture format.
+The font textures, the tiles inside them, and what `font_patch.py` changes. For how the engine uses them, see [HALFWIDTH_SYSTEM.md](HALFWIDTH_SYSTEM.md).
 
-## Font Files
+## Files
 
-| File | Format | Dimensions | Tile Pitch | Pages | Layout | Purpose |
-|------|--------|-----------|------------|-------|--------|---------|
-| sys_f24.xpr | DXT1 | 512×512 | 24px | 9 | Linear | Main dialogue font (24pt) |
-| sys_f18.xpr | DXT1 | 512×512 | 18px | 9 | Linear | Smaller UI text (18pt) |
-| font.xpr | A4R4G4B4 | 128×256 | Variable | 1 | Morton-swizzled | Battle font (italic, proportional) |
-| font2.xpr | A4R4G4B4 | 128×256 | Variable | 1 | Morton-swizzled | Battle font (bold, proportional) |
-| systext.xpr | DXT5 | 512×128 | — | — | — | System text labels (baked graphics) |
-| orgtext.xpr | DXT5 | 512×512 | — | — | — | Original text graphics |
-| memtext.xpr | DXT5 | 512×512 | — | — | — | Menu text graphics |
+Paths are relative to `Media/`.
 
-## Tile Grid Layout
+| File | Format | Textures | Contents |
+|------|--------|----------|----------|
+| `SysFont/sys_f24.xpr` | DXT1 | 9 × 512×512 | 24px font, used for dialogue |
+| `SysFont/sys_f18.xpr` | DXT1 | 9 × 512×512 | 18px font, used for smaller text |
+| `SysFont/sysfont.tbl` | | | Character order of both fonts |
+| `SysFont/systext.xpr` | DXT5 | 512×128 | Labels drawn as pictures |
+| `SysFont/orgtext.xpr` | DXT5 | 4 × 512×512 | Labels drawn as pictures |
+| `SysFont/memtext.xpr` | DXT5, DXT1 | 6 × 512×512 | Labels drawn as pictures |
+| `font.xpr`, `font2.xpr` | A4R4G4B4, swizzled | 128×256 | Battle fonts |
 
-### sys_f24.xpr (24pt dialogue font)
-
-- **Grid:** 21 tiles/row × 21 tiles/col = 441 tiles per page
-- **Total tiles:** 441 × 9 pages = 3,969 (matches sysfont.tbl section 2)
-- **Tile size:** 24×24 pixels
-- **Latin characters:** Page 7, entries 3102–3163
+## XPR0 container
 
 ```
-Page 7 layout (partial):
-Row 0: [kanji...] [0] [1] [2] [3] [4] [5]
-Row 1: [6] [7] [8] [9] [A] [B] [C] [D] [E] [F] [G] [H] [I] [J] [K] [L] [M] [N] [O] [P] [Q]
-Row 2: [R] [S] [T] [U] [V] [W] [X] [Y] [Z] [a] [b] [c] [d] [e] [f] [g] [h] [i] [j] [k] [l]
-Row 3: [m] [n] [o] [p] [q] [r] [s] [t] [u] [v] [w] [x] [y] [z] ...
+0x00  "XPR0"
+0x04  uint32  file size
+0x08  uint32  header size; texture data starts here (0x800 for the SysFont files)
+0x0C  20-byte resource headers, ended by FF FF FF FF in the SysFont files
 ```
 
-### sys_f18.xpr (18pt UI font)
-
-- **Grid:** 28 tiles/row × 28 tiles/col = 784 tiles per page
-- **Total tiles:** 784 × 9 pages = 7,056 (matches sysfont.tbl section 1)
-- **Tile size:** 18×18 pixels
-- **Latin characters:** Page 8, tiles 6908–6969
-
-## XPR0 Texture Format
-
-### File Structure
-
-```
-Offset 0:    "XPR0"         (4 bytes, magic)
-Offset 4:    uint32 LE      total file size
-Offset 8:    uint32 LE      header size / data offset
-Offset 12:   resource_header[N]   (each 20 bytes)
-...padding to header_size...
-[texture data starts at header_size]
-```
-
-### Resource Header (20 bytes each)
-
-The D3D format word encodes the pixel format and dimensions:
+A texture's resource header is five uint32 values. The second is its byte offset within the texture data and the fourth is the Direct3D format word:
 
 | Bits | Field |
 |------|-------|
-| 8–15 | Pixel format code |
+| 8–15 | Format: `0x04` A4R4G4B4, `0x0C` DXT1, `0x0F` DXT5 |
 | 20–23 | log2(width) |
 | 24–27 | log2(height) |
 
-**Pixel format codes:**
+A 512×512 DXT1 page is 131,072 bytes of ordinary row-major DXT1 blocks.
 
-| Code | Format | Bits/Pixel | Notes |
-|------|--------|-----------|-------|
-| 0x0C | DXT1 | 4 (compressed) | Used by sys_f24, sys_f18 |
-| 0x0F | DXT5 | 8 (compressed) | Used by systext, orgtext, memtext |
-| 0x04 | A4R4G4B4 | 16 | Used by font.xpr, font2.xpr |
+## Tiles
 
-### Page Data Layout
+Tiles fill each page left to right, top to bottom, in `sysfont.tbl` order.
 
-For DXT1 512×512 textures:
-- **Block size:** 4×4 pixels = 8 bytes per block
-- **Blocks per page:** 128 × 128 = 16,384
-- **Bytes per page:** 16,384 × 8 = 131,072 bytes
-- **Data offset:** `header_size + (page_number × 131,072)`
+| Font | Tile | Tiles per page | `0`–`9` | `A`–`Z` | `a`–`z` | Page |
+|------|------|----------------|---------|---------|---------|------|
+| `sys_f24` | 24px | 21 × 21 | 3102–3111 | 3112–3137 | 3138–3163 | 7 |
+| `sys_f18`, full-width | 18px | 28 × 28 | 6493–6502 | 6503–6528 | 6529–6554 | 8 |
+| `sys_f18`, engine's halfwidth | 18px | 28 × 28 | 6908–6917 | 6918–6943 | 6944–6969 | 8 |
 
-**SysFont files use linear (row-major) block ordering.** The battle fonts (font.xpr, font2.xpr) use Morton/Z-order swizzling. Always check which layout a file uses before decoding — applying the wrong unswizzle produces garbled output.
+`sys_f18` has a separate set of glyphs for the engine's own 4 px "halfwidth", starting at tile 6886. `sys_f24` does not.
 
-## DXT1 Block Format
+## Glyphs
 
-Each 8-byte DXT1 block encodes a 4×4 pixel region:
+The original glyphs are light on a transparent background. Those in `sys_f24` are grey-blue, around RGB(197, 198, 222), with a dark 1px outline; those in `sys_f18` have a drop shadow at the lower right instead. Transparency depends on how each DXT1 block is encoded: index 3 is transparent only when `color0 <= color1`. With the colours the other way round, the same index is an opaque colour and the background shows as a black box.
 
-```
-Bytes 0-1:   uint16 LE    color0 (RGB565)
-Bytes 2-3:   uint16 LE    color1 (RGB565)
-Bytes 4-7:   uint32 LE    2-bit index per pixel (16 pixels × 2 bits)
-```
+## What the font patch adds
 
-**Color mode selection:**
-- If `color0 > color1`: 4-color opaque mode
-  - Index 0 = color0, Index 1 = color1
-  - Index 2 = (2×color0 + color1) / 3
-  - Index 3 = (color0 + 2×color1) / 3
-- If `color0 <= color1`: 3-color + 1-bit alpha mode
-  - Index 0 = color0, Index 1 = color1
-  - Index 2 = (color0 + color1) / 2
-  - Index 3 = transparent black (0, 0, 0, 0)
+`font_patch.py patch` draws the 95 printable ASCII characters as real half-width glyphs, in DejaVu Sans Mono Bold with the colour and outline of `sys_f24`. They are 11px wide in `sys_f24` and 9px in `sys_f18`, at the left of the tile. In the table each tile gets the code `0xF000 | c` for ASCII character *c*, which only the patched XBE asks for.
 
-The font glyphs use the 1-bit alpha mode for tiles that contain both glyph pixels and transparent background.
+The results are saved as `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl`, the names the patched XBE loads. The originals are not modified.
 
-### RGB565 Packing
+| Font | Tiles used |
+|------|-----------|
+| `sys_f24` | 95 of the 276 empty tiles at the end |
+| `sys_f18` | 4 empty tiles, the 66 Cyrillic letters, the 24 Greek capitals and ω |
 
-```
-uint16 = (R >> 3) << 11 | (G >> 2) << 5 | (B >> 3)
-```
+No script line or XBE string uses those letters, so `sys_f24` loses its copies too: every free tile without a new glyph is emptied. Every other glyph keeps its tile and its code, including the original Latin letters, so full-width `Ａ` still works.
 
-Where R, G, B are 8-bit values. Red and blue get 5 bits, green gets 6 bits.
+When the game draws a tile, some pixels just above and to the left of it show as well. The common letters therefore get the tiles with the cleanest edges, and rare characters such as `~` and `Z` the ones beside Japanese glyphs.
 
-## Halfwidth Glyph Design
-
-The original Latin glyphs are fullwidth — designed to fill the entire 24px or 18px tile width. For halfwidth rendering, replacement glyphs should:
-
-- Occupy approximately half the tile width (~11px for 24pt, ~8px for 18pt)
-- Be **left-aligned** within the tile (the renderer advances the cursor by half a tile width after a halfwidth character)
-- Use a transparent background for proper compositing
-- Match the original glyph brightness — the existing font uses approximately RGB(197, 198, 222)
-
-The `font_patch.py` tool handles all of this automatically using DejaVu Sans Mono Bold as the source font.
+Only the blocks under the new glyphs are re-encoded. In `sys_f18` the 18px tiles don't line up with the 4px blocks, so 109 edge pixels of neighbouring tiles change slightly in shade.
