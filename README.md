@@ -1,12 +1,10 @@
 # SMT Nine translation tools
 
-Tools and format documentation for translating **Shin Megami Tensei: Nine** (Xbox, 2002). They extract the game's text to JSON, put translations back, and tighten the engine's spacing for Latin letters.
+Tools and format documentation for translating **Shin Megami Tensei: Nine** (Xbox, 2002). They extract the game's text to JSON, put translations back, and make the engine draw English at half width, so that two letters take the space of one Japanese character.
 
-| Original | English test line |
-|:---:|:---:|
-| ![Japanese dialogue](docs/images/before_japanese.png) | ![English dialogue](docs/images/after_english.png) |
+![The same line in Japanese, in English at the engine's original width, and in English at half width](docs/images/halfwidth.png)
 
-*Taken with an early build of the font patch. The black boxes and uneven letters are fixed in 0.3.*
+*Top: the original. Middle: English without the halfwidth patch. Bottom: English with it. Drawn by the game's own text renderer in a CPU emulator, not yet captured in-game.*
 
 ## Setup
 
@@ -44,23 +42,22 @@ A translation can be up to 126 bytes, whatever the length of the original. Place
 ```bash
 python3 tools/xbe_tool.py extract default.xbe strings.json
 python3 tools/xbe_tool.py insert strings.json default.xbe translated.xbe
-python3 tools/xbe_tool.py halfwidth translated.xbe patched/default.xbe
 ```
 
 These strings are replaced in place, so each translation must fit in its entry's `byte_length`, including one byte for the terminator. One-character labels such as 力 are not extracted.
 
-`halfwidth` applies a 2-byte patch that turns on the engine's own tighter spacing for Latin text everywhere, including dialogue. A line then holds about 28 letters instead of 23. [HALFWIDTH_SYSTEM.md](docs/HALFWIDTH_SYSTEM.md) explains how it works.
+## Half-width English
 
-## Fonts (optional)
-
-`font_patch.py` replaces the thin original Latin letters with bolder ones.
+The engine draws every ASCII character as wide as a kanji, so an English line holds only 23 letters. Two commands change that to 46. **You need both:** the patched XBE loads the font files that the second command writes.
 
 ```bash
-python3 tools/font_patch.py patch Media/SysFont/sys_f24.xpr patched/SysFont/sys_f24.xpr   # dialogue
-python3 tools/font_patch.py patch Media/SysFont/sys_f18.xpr patched/SysFont/sys_f18.xpr   # smaller text
+python3 tools/xbe_tool.py halfwidth translated.xbe patched/default.xbe
+python3 tools/font_patch.py patch Media/SysFont patched/SysFont
 ```
 
-`decode-page` saves a font page as a PNG. See [FONT_SYSTEM.md](docs/FONT_SYSTEM.md).
+Copy `default.xbe` and the three new `SysFont` files (`sys_h24.xpr`, `sys_h18.xpr`, `syshalf.tbl`) into the game, next to the originals. Japanese text doesn't change, so a partial translation still looks right.
+
+[HALFWIDTH_SYSTEM.md](docs/HALFWIDTH_SYSTEM.md) explains the code and [FONT_SYSTEM.md](docs/FONT_SYSTEM.md) the fonts. `decode-page` saves a font page as a PNG.
 
 ## Checking
 
@@ -68,7 +65,7 @@ python3 tools/font_patch.py patch Media/SysFont/sys_f18.xpr patched/SysFont/sys_
 
 `roundtrip` puts the original text back through the full pipeline and confirms that nothing changes. It works on a script directory or an XBE. The unit tests need no game files: `python3 -m pytest`.
 
-The halfwidth patch has been run in [xemu](https://xemu.app/) 0.8.134. The 0.3 tools are checked against the retail game files and the disassembled loader, but their output has not yet been tested in-game.
+The halfwidth patch was tested by running the game's own font loader and text renderer in a CPU emulator. English advances by exactly half a character, and 97,049 distinct Japanese script lines are drawn exactly as before. **Nothing in 0.3 has been tested in-game yet.**
 
 ## Credits
 

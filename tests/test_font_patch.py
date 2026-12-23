@@ -1,5 +1,6 @@
-"""Tests for font_patch, on a synthetic font filled with one repeated block."""
+"""Tests for font_patch, on synthetic fonts filled with one repeated block."""
 import struct
+import sys
 import zlib
 
 import pytest
@@ -7,23 +8,46 @@ import pytest
 pytest.importorskip('PIL')
 
 from tools import font_patch
-from tools.font_patch import F18, F24, FILE_SIZE, HEADER_SIZE, LATIN, PAGE_SIZE
+from tools.font_patch import (EMPTY, FILE_SIZE, FONTS, HEADER_SIZE, PAGE_SIZE, assign_tiles,
+                              decode_page, draw_tiles, join_table, split_table)
 
+F18, F24 = FONTS
 KANJI = struct.pack('<HHI', 0xC5FA, 0x1082, 0x12345678)
+CHARS = [chr(c) for c in range(0x20, 0x7F)]
+
+
+def codes(text):
+    return [char.encode('cp932') for char in text]
 
 
 @pytest.fixture
 def xpr():
-    return bytearray(b'XPR0'.ljust(HEADER_SIZE, b'\0') + KANJI * ((FILE_SIZE - HEADER_SIZE) // 8))
+    return b'XPR0'.ljust(HEADER_SIZE, b'\0') + KANJI * ((FILE_SIZE - HEADER_SIZE) // 8)
 
 
-@pytest.fixture(params=[F24, F18], ids=['f24', 'f18'])
-def sheet(request):
+@pytest.fixture(params=FONTS, ids=lambda font: font.name)
+def font(request):
     try:
         font_patch.load_font(12)
     except FileNotFoundError:
         pytest.skip('DejaVu Sans Mono Bold is not installed')
     return request.param
+
+
+def test_table_is_split_per_font():
+    table = struct.pack('<I', 6) + '亜HN唖'.encode('cp932')[:6] + struct.pack('<I', 2) + b'..'
+    assert split_table(table) == [['亜'.encode('cp932'), b'HN', '唖'.encode('cp932')], [b'..']]
+    assert join_table(split_table(table)) == table
+
+
+def test_characters_take_empty_tiles_first_then_unused_letters():
+    before = codes('亜АБΑω') + [EMPTY, b'HN', EMPTY, b'ZN'] + codes('α') + [EMPTY] * 90
+    after, tiles = assign_tiles(before)
+    # HN and ZN have no tile. The renderer can't find our codes between them.
+    assert [tiles[c] for c in CHARS] == [5, *range(8, 98), 1, 2, 3, 4]
+    assert after == (codes('亜') + [b'\xf0{', b'\xf0|', b'\xf0}', b'\xf0~', b'\xf0 ']
+                     + [b'HN', EMPTY, b'ZN'] + codes('α')
+                     + [bytes((0xF0, c)) for c in range(0x21, 0x7B)])
 
 
 def test_empty_block_is_transparent():
@@ -32,49 +56,63 @@ def test_empty_block_is_transparent():
     assert indices == 0xFFFFFFFF
 
 
-def test_patch_replaces_exactly_the_latin_tiles(xpr, sheet):
-    # First and last tile as (page, row, column), from sysfont.tbl.
-    page, *first, last_row, last_col = {F24: (7, 0, 15, 3, 13), F18: (8, 22, 20, 24, 25)}[sheet]
-    per_row = 512 // sheet.pitch
-    tiles = range(first[0] * per_row + first[1], last_row * per_row + last_col + 1)
-    assert len(tiles) == len(LATIN)
-
-    original = bytes(xpr)
-    font_patch.patch(xpr, sheet)
-    decoded = font_patch.decode_page(xpr, page)
-    font = font_patch.load_font(sheet.font_size)
+def test_only_the_given_tiles_are_drawn(xpr, font):
+    per_row = 512 // font.pitch
+    tiles = {'A': 0, 'g': per_row + 2, '#': per_row ** 2 * 8 + 5}   # pages 0, 0 and 8
+    patched = draw_tiles(xpr, font, tiles)
+    ttf = font_patch.load_font(font.size)
     covered = set()
-    for tile, char in zip(tiles, LATIN):
-        y, x = (n * sheet.pitch for n in divmod(tile, per_row))
-        box = x, y, x + sheet.pitch, y + sheet.pitch
-        glyph = font_patch.render_glyph(char, font, sheet)
-        assert decoded.crop(box).getchannel('A').tobytes() == glyph.getchannel('A').tobytes()
-        covered |= {(px // 4, py // 4) for px in range(x, box[2]) for py in range(y, box[3])}
-
-    start = HEADER_SIZE + page * PAGE_SIZE
-    changed = {i for i in range(0, FILE_SIZE, 8) if xpr[i:i + 8] != original[i:i + 8]}
-    assert changed == {start + (by * 128 + bx) * 8 for bx, by in covered}
+    for char, (page, row, col) in {'A': (0, 0, 0), 'g': (0, 1, 2), '#': (8, 0, 5)}.items():
+        x, y = col * font.pitch, row * font.pitch
+        box = x, y, x + font.pitch, y + font.pitch
+        glyph = font_patch.render_glyph(char, ttf, font).getchannel('A')
+        assert decode_page(patched, page).crop(box).getchannel('A').tobytes() == glyph.tobytes()
+        covered |= {HEADER_SIZE + page * PAGE_SIZE + (py // 4 * 128 + px // 4) * 8
+                    for px in range(x, box[2]) for py in range(y, box[3])}
+    assert covered == {i for i in range(0, FILE_SIZE, 8) if patched[i:i + 8] != xpr[i:i + 8]}
 
 
-def test_patching_twice_changes_nothing_more(xpr, sheet):
-    font_patch.patch(xpr, sheet)
-    once = bytes(xpr)
-    font_patch.patch(xpr, sheet)
-    assert xpr == once
+def test_glyphs_fit_half_a_character_and_share_a_baseline(font):
+    ttf = font_patch.load_font(font.size)
+    glyphs = {c: font_patch.render_glyph(c, ttf, font) for c in CHARS}
+    assert glyphs.pop(' ').getbbox() is None
+    for glyph in glyphs.values():
+        left, _, right, _ = glyph.convert('L').point(lambda v: v > 90 and 255).getbbox()
+        assert 0 < left and right <= font.cell      # leaves room for the outline
+    assert len({glyphs[c].getchannel('A').getbbox()[3] for c in 'AEHMfhiklmnrxz'}) == 1
 
 
-def test_letters_share_a_baseline_and_fit_the_cell(sheet):
-    font = font_patch.load_font(sheet.font_size)
-    boxes = {c: font_patch.render_glyph(c, font, sheet).getchannel('A').getbbox() for c in LATIN}
-    assert len({boxes[c][3] for c in 'AEHMfhiklmnrxz'}) == 1
-    assert all(0 < left and right <= sheet.cell for left, _, right, _ in boxes.values())
+def test_command_line(tmp_path, monkeypatch, xpr, font):
+    def run(*args):
+        monkeypatch.setattr(sys, 'argv', ['font_patch.py', *map(str, args)])
+        font_patch.main()
 
+    source, out = tmp_path / 'SysFont', tmp_path / 'new/SysFont'
+    source.mkdir()
+    table = join_table([[EMPTY] * 95, [EMPTY] * 95])
+    (source / 'sysfont.tbl').write_bytes(table)
+    f18, f24 = xpr, xpr[:HEADER_SIZE] + bytes(FILE_SIZE - HEADER_SIZE)
+    (source / 'sys_f18.xpr').write_bytes(f18)
+    (source / 'sys_f24.xpr').write_bytes(f24)
+    with pytest.raises(SystemExit, match='not the original sysfont.tbl'):
+        run('patch', source, out)
 
-def test_font_is_recognised_by_its_first_page(tmp_path, monkeypatch, xpr):
-    path = tmp_path / 'font.xpr'
-    path.write_bytes(xpr)
-    with pytest.raises(ValueError, match='not sys_f24.xpr or sys_f18.xpr'):
-        font_patch.load_xpr(path)
-    crc = zlib.crc32(xpr[HEADER_SIZE:HEADER_SIZE + PAGE_SIZE])
-    monkeypatch.setattr(font_patch, 'F18', F18._replace(first_page_crc=crc))
-    assert font_patch.load_xpr(path) == (xpr, font_patch.F18)
+    monkeypatch.setattr(font_patch, 'TABLE_CRC', zlib.crc32(table))
+    with pytest.raises(SystemExit, match='not sys_f18.xpr or sys_f24.xpr'):
+        run('patch', source, out)
+
+    first_page = slice(HEADER_SIZE, HEADER_SIZE + PAGE_SIZE)
+    monkeypatch.setattr(font_patch, 'FONTS', (
+        F18._replace(first_page_crc=zlib.crc32(f18[first_page])),
+        F24._replace(first_page_crc=zlib.crc32(f24[first_page]))))
+    assert not out.exists()
+
+    run('patch', source, out)
+    ascii_codes = [bytes((0xF0, ord(c))) for c in CHARS]
+    assert split_table((out / 'syshalf.tbl').read_bytes()) == [ascii_codes, ascii_codes]
+    assert all((out / name).stat().st_size == FILE_SIZE for name in ('sys_h18.xpr', 'sys_h24.xpr'))
+    assert (source / 'sysfont.tbl').read_bytes() == table
+
+    (source / 'sys_f18.xpr').write_bytes(f24)
+    with pytest.raises(SystemExit, match='this is sys_f24.xpr'):
+        run('patch', source, out)

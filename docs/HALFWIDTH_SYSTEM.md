@@ -1,51 +1,49 @@
-# Halfwidth rendering
+# Half-width text
 
-SMT Nine's text renderer can tighten the spacing of Latin letters, digits, katakana and symbols. Many UI draws ask for it; the dialogue window does not. A 2-byte patch turns it on everywhere.
+SMT Nine converts ASCII to full-width characters, so each English letter takes as much room as a kanji. The halfwidth patch gives ASCII its own glyphs and half the advance:
 
-"Halfwidth" is the engine's idea, not a literal half: a matching character advances **4 px less** than a kanji.
+| Text | Kanji | ASCII, original | ASCII, patched |
+|------|-------|-----------------|----------------|
+| Dialogue (`sys_f24.xpr`) | 22 px | 22 px | 11 px |
+| Most UI (`sys_f18.xpr`) | 18 px | 18 or 14 px | 9 px |
 
-| Text | Glyph size | Normal advance | Halfwidth advance |
-|------|-----------|----------------|-------------------|
-| Dialogue (`sys_f24.xpr`) | 24 px | 22 px | 18 px |
-| Most UI (`sys_f18.xpr`) | 18 px | 18 px | 14 px |
-
-The longest original dialogue lines are 23 full-width characters (506 px), which is room for about 28 halfwidth ones.
+A kanji is two bytes and an ASCII character one, so text now takes the same width per byte in either language. The longest original dialogue lines are 23 characters (506 px), which is room for 46 letters.
 
 Addresses are for the Japanese retail `default.xbe` (SHA-256 `6c249401…4150deac`).
 
-## The patch
-
-```asm
-151533  f6 45 74 10   test byte ptr [ebp+0x74], 0x10   ; halfwidth requested?
-151537  74 47         je   0x151580                    ; no: skip the table lookup
-```
-
-Replace `74 47` at file offset `0x141537` with `90 90`, or run:
-
-```bash
-python3 tools/xbe_tool.py halfwidth default.xbe patched/default.xbe
-```
-
-The table is then consulted for every string. Kanji and hiragana are not in it and keep their spacing; Japanese katakana tightens along with the Latin text.
-
-The original Latin glyphs fit this spacing. `font_patch.py` can swap in bolder ones: see [FONT_SYSTEM.md](FONT_SYSTEM.md).
-
-**Known limit:** the pass that measures text for centring and right-alignment tests the same flag separately (`0x1512D6`, `0x151343`) and is not patched. Aligned text that did not already request halfwidth is measured at full width, so it can sit slightly off.
-
-## How a string is drawn
+## How the engine draws a string
 
 The renderer is at `0x15118B`.
 
-1. The text is expanded with `vsnprintf` into a 520-byte buffer. Dialogue is passed as the format string itself, so a plain `%` is read as a format code. Use the full-width `％`, which looks the same.
-2. ASCII bytes are converted to full-width Shift-JIS through a lookup table (`A` → `Ａ`, `.` → `．`). All of 0x20–0x7E is covered, but `\` becomes `￥` and `~` becomes `￣`.
-3. If the gate is open, the character is searched for in the halfwidth table. A match reduces the advance by 4.0.
-4. The glyph is looked up in the font map as `0xFE0000 | code` (halfwidth) or `0xFF0000 | code` (full-width). If a halfwidth entry does not exist, the full-width glyph is used, drawn 4 px narrower.
+1. The text is expanded with `vsnprintf` into a 520-byte buffer. Dialogue is passed as the format string itself, so a plain `%` is read as a format code. Use the full-width `％`.
+2. **Measuring** (`0x151241`–`0x1513C8`): the text is split into characters and its width added up for centring and right-alignment. ASCII bytes are converted to full-width Shift-JIS through a lookup table (`A` → `Ａ`).
+3. **Drawing** (`0x1514B2`–`0x151870`): each character is looked up in the font as `0xFF0000 | code`, drawn as a whole tile, and followed by the advance.
+
+A line break is `\r\n`. With a lone `\n`, the engine drops an ASCII character in front of it.
 
 The font follows the glyph size: `sys_f24` above 18 px, otherwise `sys_f18`.
 
-### Halfwidth table
+### The engine's own "halfwidth"
 
-259 Shift-JIS codes at VA `0x3384A8`, NUL-terminated: 26 uppercase, 26 lowercase, 10 digits, 86 katakana and 111 symbols.
+If a draw call sets flag `0x10`, characters found in a table of 259 codes (Latin, digits, katakana, symbols) advance **4 px less** and use the glyph `0xFE0000 | code` if there is one. Many UI draws set the flag; dialogue does not.
+
+Versions before 0.3 only turned this on everywhere, by replacing the jump at `0x151537` with NOPs. That made dialogue letters 18 px wide instead of 22, not half.
+
+## The patch
+
+`xbe_tool.py halfwidth` replaces two blocks of code in place and changes three file names:
+
+| VA | File offset | Bytes | Change |
+|----|-------------|-------|--------|
+| `0x151343` | `0x141343` | 39 | Measuring: ASCII character *c* gets the code `0xF000 \| c` instead of its full-width code, and adds half the advance |
+| `0x151533` | `0x141533` | 54 | Drawing: codes from `0xF000` up advance by half. The table search that was here still works as before, in fewer bytes |
+| `0x338488`, `0x338494`, `0x3388E4` | `0x327028`, `0x327034`, `0x327484` | 1–4 | Load `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl` instead of `sys_f24.xpr`, `sys_f18.xpr` and `sysfont.tbl` |
+
+The commented assembly is in [`xbe_tool.py`](../tools/xbe_tool.py). No Shift-JIS character uses the codes `0xF020`–`0xF07E`, so Japanese text takes the same path as before. The fonts need glyphs for them, which [`font_patch.py`](FONT_SYSTEM.md) adds.
+
+The new file names matter because the game copies some files, including `sys_f18.xpr`, to its hard disk cache (`Z:`) and prefers the copy. On a console that had run the original game, a patched `sys_f18.xpr` would be ignored.
+
+Numbers that the game prints itself are ASCII too, so they also become half-width. They stay centred or right-aligned where the game asks for that, but a number padded with spaces to line up with something else could shift.
 
 ## sysfont.tbl
 
@@ -64,7 +62,7 @@ Three codes are special:
 | `ZN` | Following entries are full-width (`0xFF0000`), the default | No |
 | `..` | Empty tile | Yes |
 
-Section 1 contains a single `HN`, at entry 6886. The 170 entries after it are separate halfwidth glyphs for Latin letters, digits, katakana and some symbols. Section 2 has no markers, so dialogue always takes the fallback in step 4. `ZN` is supported but never used.
+Section 1 contains a single `HN`, at entry 6886. The 170 entries after it are separate halfwidth glyphs for Latin letters, digits, katakana and some symbols. Section 2 has no markers, so a 4 px reduction there squeezes the full-width tile instead. `ZN` is supported but never used.
 
 ## Address reference
 
@@ -81,8 +79,8 @@ File offsets depend on the section:
 | `0x150C68` | `0x140C68` | Load a font texture (0 = `sys_f18`, 1 = `sys_f24`) |
 | `0x150F3C` | `0x140F3C` | Set glyph size and advance |
 | `0x15118B` | `0x14118B` | Draw a string |
-| `0x151533` | `0x141533` | Halfwidth gate |
-| `0x151539` | `0x141539` | Halfwidth table search |
+| `0x15130F` | `0x14130F` | Measure an ASCII character |
+| `0x151533` | `0x141533` | Test flag `0x10` and search the halfwidth table |
 | `0x1515A8` | `0x1415A8` | Choose the `0xFE0000` or `0xFF0000` glyph key |
 | `0x15197A` | `0x14197A` | Load and parse `sysfont.tbl` |
 | `0x1522F2` | `0x1422F2` | Draw the dialogue window |
@@ -91,7 +89,8 @@ File offsets depend on the section:
 |----|-------------|------|
 | `0x3384A8` | `0x327048` | Halfwidth table |
 | `0x3386B0` | `0x327250` | ASCII and halfwidth katakana → full-width codes |
-| `0x346BA8` | `0x335748` | 4.0, the halfwidth reduction (shared by unrelated code; do not edit in place) |
+| `0x346B0C` | `0x3356AC` | 0.5, used by the patch |
+| `0x346BA8` | `0x335748` | 4.0, the engine's halfwidth reduction (shared by unrelated code; do not edit in place) |
 | `0x31E3E8` | `0x30CF88` | 18.0, `sys_f18` tile pitch |
 | `0x32156C` | `0x31010C` | 24.0, `sys_f24` tile pitch |
 | `0x3339D8` | `0x322578` | 28.0, `sys_f18` tiles per row |

@@ -72,7 +72,7 @@ Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E3
 
 It enforces the first three.
 
-A dialogue line has room for about 28 Latin characters with the [halfwidth patch](HALFWIDTH_SYSTEM.md), or 23 without. There is no line-break code: each line on screen is its own string.
+A dialogue line has room for 46 ASCII characters with the [halfwidth patch](HALFWIDTH_SYSTEM.md), or 23 without. There is no line-break code: each line on screen is its own string.
 
 ## Control codes
 

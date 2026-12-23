@@ -4,6 +4,13 @@
 
 **If you inserted dialogue with an earlier version, run `insert` again from the original scripts.** Earlier versions damaged any script in which a string changed length.
 
+### Half-width English
+
+- **Text is now really half-width:** 46 letters per dialogue line instead of 23. The earlier 2-byte patch only took 4 px off each letter, for about 28 per line.
+- New `xbe_tool.py halfwidth` applies the code patch. Start from an XBE without the 2-byte patch.
+- `font_patch.py patch` now adds a half-width glyph for every ASCII character, including punctuation, and is **required** with the code patch. It replaces `patch-f24` and `patch-f18`, and writes new files beside the original fonts.
+- The original glyphs and all Japanese text stay as they are. Centred and right-aligned English is now measured correctly.
+
 ### mgs_tool.py
 
 - **Fixed: `insert` corrupted scripts.** The parser was two bytes off, so each new length was written to the wrong string. The engine finds strings by these lengths. `roundtrip` missed it because it never changed a string.
@@ -23,20 +30,19 @@
 
 ### xbe_tool.py
 
-- New `halfwidth` command applies the 2-byte patch.
-- `insert` accepts several JSON files and is all-or-nothing. It also checks that `%s`-style codes are kept, and refuses an XBE that doesn't hold the original strings.
+- `insert` accepts several JSON files and is all-or-nothing. It also checks that `%s`-style codes are kept and that line breaks are `\r\n`, and refuses an XBE that doesn't hold the original strings.
 - Extraction drops about 90 strings of noise, no longer includes stray bytes from neighbouring data, and counts the padding after a string as usable space.
 - Removed `stats` and the category, quality and coherence fields.
 
 ### font_patch.py
 
-- `patch` replaces `patch-f24` and `patch-f18`, and recognises the font by itself. `decode-page` no longer needs a tile size.
-- Letters share a baseline and have the dark outline of the original dialogue font.
+- `decode-page` no longer needs a tile size.
+- Glyphs share a baseline and have the dark outline of the original dialogue font, instead of black boxes.
 - Removed `preview`.
 
 ### Documentation
 
-- Corrected throughout against the game files and the disassembled engine. In particular, "halfwidth" text is 4 pixels narrower, not half the width.
+- Corrected throughout against the game files and the disassembled engine.
 
 `extract` no longer overwrites an existing file. JSON from earlier versions still works, apart from the renamed placeholders and about 110 XBE entries, mostly skill names, that included stray bytes. `insert` reports both.
 

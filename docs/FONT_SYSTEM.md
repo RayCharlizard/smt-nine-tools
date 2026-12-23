@@ -1,6 +1,6 @@
 # Fonts
 
-The font textures, the tiles inside them, and what `font_patch.py` changes. For how the engine decides which characters are halfwidth, see [HALFWIDTH_SYSTEM.md](HALFWIDTH_SYSTEM.md).
+The font textures, the tiles inside them, and what `font_patch.py` changes. For how the engine uses them, see [HALFWIDTH_SYSTEM.md](HALFWIDTH_SYSTEM.md).
 
 ## Files
 
@@ -42,15 +42,26 @@ Tiles fill each page left to right, top to bottom, in `sysfont.tbl` order.
 | Font | Tile | Tiles per page | `0`–`9` | `A`–`Z` | `a`–`z` | Page |
 |------|------|----------------|---------|---------|---------|------|
 | `sys_f24` | 24px | 21 × 21 | 3102–3111 | 3112–3137 | 3138–3163 | 7 |
-| `sys_f18`, fullwidth | 18px | 28 × 28 | 6493–6502 | 6503–6528 | 6529–6554 | 8 |
-| `sys_f18`, halfwidth | 18px | 28 × 28 | 6908–6917 | 6918–6943 | 6944–6969 | 8 |
+| `sys_f18`, full-width | 18px | 28 × 28 | 6493–6502 | 6503–6528 | 6529–6554 | 8 |
+| `sys_f18`, engine's halfwidth | 18px | 28 × 28 | 6908–6917 | 6918–6943 | 6944–6969 | 8 |
 
-`sys_f18` has a separate set of halfwidth glyphs for digits, Latin letters, katakana and a few symbols, starting at tile 6886. `sys_f24` has only one set, and the engine squeezes those tiles horizontally by 4px when it draws them as halfwidth.
+`sys_f18` has a separate set of glyphs for the engine's own 4 px "halfwidth", starting at tile 6886. `sys_f24` does not.
 
 ## Glyphs
 
 The original glyphs are light on a transparent background. Those in `sys_f24` are grey-blue, around RGB(197, 198, 222), with a dark 1px outline; those in `sys_f18` have a drop shadow at the lower right instead. Transparency depends on how each DXT1 block is encoded: index 3 is transparent only when `color0 <= color1`. With the colours the other way round, the same index is an opaque colour and the background shows as a black box.
 
-`font_patch.py` replaces the 62 digits and letters of `sys_f24` and the halfwidth set of `sys_f18` with DejaVu Sans Mono Bold, using the `sys_f24` colour and outline and one shared baseline. It re-encodes only the blocks those tiles cover. In `sys_f18` the 18px tiles don't line up with the 4px blocks, so a few edge pixels of the row below (29 in all) shift slightly in shade.
+## What the font patch adds
 
-This is a matter of legibility, not a requirement: the original letters fit the halfwidth spacing too. Punctuation keeps its original glyphs.
+`font_patch.py patch` draws the 95 printable ASCII characters as real half-width glyphs, in DejaVu Sans Mono Bold with the colour and outline of `sys_f24`. They are 11px wide in `sys_f24` and 9px in `sys_f18`, at the left of the tile. In the table each tile gets the code `0xF000 | c` for ASCII character *c*, which only the patched XBE asks for.
+
+The results are saved as `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl`, the names the patched XBE loads. The originals are not modified.
+
+| Font | Tiles used |
+|------|-----------|
+| `sys_f24` | 95 of the 276 empty tiles at the end |
+| `sys_f18` | 4 empty tiles, the 66 Cyrillic letters, the 24 Greek capitals and ω |
+
+No script line or XBE string uses those letters. Every other glyph keeps its tile and its code, including the original Latin letters, so full-width `Ａ` still works.
+
+Only the blocks under the new glyphs are re-encoded. In `sys_f18` the 18px tiles don't line up with the 4px blocks, so 109 edge pixels of neighbouring tiles change slightly in shade.

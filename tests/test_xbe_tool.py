@@ -2,11 +2,12 @@
 import json
 import struct
 import sys
+import zlib
 
 import pytest
 
 from tools import xbe_tool
-from tools.xbe_tool import enable_halfwidth, extract, insert
+from tools.xbe_tool import HALFWIDTH_PATCHES, enable_halfwidth, extract, insert
 
 RDATA, DATA = 0x400, 0x500
 
@@ -86,6 +87,12 @@ def test_printf_codes_keep_their_order(xbe):
         insert(xbe, translate(xbe, 魔法='50%'))
 
 
+def test_line_breaks_must_be_crlf(xbe):
+    insert(xbe, translate(xbe, 魔法='a\r\nb'))
+    with pytest.raises(ValueError, match='must break lines with'):
+        insert(xbe, translate(xbe, 魔法='a\nb'))
+
+
 def test_insert_reports_every_problem(xbe):
     with pytest.raises(ValueError, match='(?s)^2 problem.*at 0x404 .*at 0x410 '):
         insert(xbe, translate(xbe, 未編成='Much too long', 魔法='Too long'))
@@ -108,13 +115,25 @@ def test_insert_rejects_slots_from_old_extractions(xbe):
 
 
 def test_halfwidth_patch():
-    before, after = b'\0' * 0x141537, b'\x8b'
-    patched = enable_halfwidth(before + b'\x74\x47' + after)
-    assert patched == before + b'\x90\x90' + after
-    with pytest.raises(ValueError, match='already applied'):
-        enable_halfwidth(patched)
-    with pytest.raises(ValueError, match='expected 74 47'):
-        enable_halfwidth(before + b'\x75\x47' + after)
+    xbe = bytearray(0x328000)
+    for offset, original, _ in HALFWIDTH_PATCHES:
+        xbe[offset:offset + len(original)] = original
+    patched = enable_halfwidth(bytes(xbe))
+
+    # Exactly the code that was run against the game's own renderer.
+    assert zlib.crc32(patched[0x141343:0x14136A]) == 0xEFB1B939
+    assert zlib.crc32(patched[0x141533:0x141569]) == 0xED760237
+    assert patched[0x327028:0x327040] == b'sys_h24.xpr\0sys_h18.xpr\0'
+    assert patched[0x327484:0x327490] == b'syshalf.tbl\0'
+    for start, end in (0x141343, 0x14136A), (0x141533, 0x141569), (0x327028, 0x327490):
+        patched = patched[:start] + xbe[start:end] + patched[end:]
+    assert patched == xbe       # nothing else changed
+
+    with pytest.raises(ValueError, match='does not hold the original code'):
+        enable_halfwidth(enable_halfwidth(bytes(xbe)))
+    xbe[0x141537:0x141539] = b'\x90\x90'      # the patch of earlier versions
+    with pytest.raises(ValueError, match='^0x141533 does not'):
+        enable_halfwidth(bytes(xbe))
 
 
 @pytest.fixture

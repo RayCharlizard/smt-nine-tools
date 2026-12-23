@@ -18,6 +18,8 @@ TERMINATED_TEXT = re.compile(rb'%s(?=\0)' % TEXT.pattern)
 
 FORMAT_CODE = re.compile(rb'%(?:[\d.]*[a-zA-Z]|\d|%)?')     # %s, %03d, a lone %, ...
 
+BARE_BREAK = re.compile(rb'(?<!\r)\n')
+
 # Two adjacent full-width characters, at least one of them a letter, digit or ？,
 # or one beside a printf code.
 JAPANESE = re.compile('{0}(?:{1}|%[sd])|(?:{1}|%[sd]){0}'.format(
@@ -25,10 +27,57 @@ JAPANESE = re.compile('{0}(?:{1}|%[sd])|(?:{1}|%[sd]){0}'.format(
 # What floats such as 0.3 (9A 99 99 3E) decode to. The game's text uses neither.
 FLOAT_NOISE = re.compile('[囮劔]')
 
-# The jump that skips the halfwidth table lookup. See docs/HALFWIDTH_SYSTEM.md.
-HALFWIDTH_OFFSET = 0x141537
-HALFWIDTH_JUMP = b'\x74\x47'
-NOPS = b'\x90\x90'
+NOP = b'\x90'
+
+
+def machine_code(listing: str) -> bytes:
+    """Collect the bytes from the first column of an assembly listing."""
+    return bytes.fromhex(''.join(line.split()[0] for line in listing.splitlines()))
+
+
+# What draws ASCII characters at half width, as (file offset, original, new).
+# See docs/HALFWIDTH_SYSTEM.md.
+HALFWIDTH_PATCHES = [
+    (0x141343,  # measuring: the branch for ASCII characters
+     bytes.fromhex('f6457410 d95d54 d94554 d84578 d95d78 7415'
+                   'd94578 8b4558 d825a86b3400 c70001000000 d95d78'),
+     machine_code("""\
+        8d4ae0            lea  ecx, [edx-0x20]
+        80f95e            cmp  cl, 0x5e
+        7710              ja   0x15135b             ; not 0x20-0x7e: full width
+        b6f0              mov  dh, 0xf0
+        6689943dacf5ffff  mov  [ebp+edi-0xa54], dx  ; character code = 0xf000 | c
+        d80d0c6b3400      fmul dword [0x346b0c]     ; advance * 0.5
+        d84578            fadd dword [ebp+0x78]     ; add to the line width
+        d95d78            fstp dword [ebp+0x78]""")),
+    (0x141533,  # drawing: the search of the engine's own halfwidth table
+     bytes.fromhex('f6457410 7447 b9a8843300 894d6c 894d70 0fb65101 0fb609 c1e108 03d1 3bc2 7415'
+                   '8b4d70 41 41 ff456c 8b556c 803a00 894d70 75dd eb17'),
+     machine_code("""\
+        80fcf0            cmp  ah, 0xf0
+        750e              jne  0x151546
+        d94520            fld  dword [ebp+0x20]
+        d80d0c6b3400      fmul dword [0x346b0c]     ; advance * 0.5
+        d95d20            fstp dword [ebp+0x20]
+        eb57              jmp  0x15159d
+        f6457410          test byte [ebp+0x74], 0x10  ; from here on, the original
+        7434              je   0x151580               ; search in fewer bytes
+        b9a8843300        mov  ecx, 0x3384a8
+        0fb711            movzx edx, word [ecx]
+        86d6              xchg dh, dl
+        3bc2              cmp  eax, edx
+        740f              je   0x151569
+        41                inc  ecx
+        41                inc  ecx
+        81f9b4883300      cmp  ecx, 0x3388b4
+        72ed              jb   0x151551
+        eb1a              jmp  0x151580""")),
+    # The fonts that font_patch.py writes. New names keep the game from using an
+    # original font it has cached on the console's hard disk.
+    (0x327028, b'sys_f24.xpr', b'sys_h24.xpr'),
+    (0x327034, b'sys_f18.xpr', b'sys_h18.xpr'),
+    (0x327484, b'sysfont.tbl', b'syshalf.tbl'),
+]
 
 
 def read_sections(xbe: bytes) -> dict:
@@ -108,6 +157,8 @@ def insert(xbe: bytes, entries: list) -> bytes:
             found.append('contains a null character')
         if FORMAT_CODE.findall(encoded) != FORMAT_CODE.findall(original):
             found.append('must keep the printf codes of the original (%s, %d, ...) in order')
+        if BARE_BREAK.search(encoded) and not BARE_BREAK.search(original):
+            found.append(r'must break lines with \r\n; the game drops a letter before a lone \n')
         if len(encoded) >= slot:
             found.append(f'needs {len(encoded) + 1} bytes, {slot} available')
         if not TEXT.fullmatch(original):
@@ -125,15 +176,15 @@ def insert(xbe: bytes, entries: list) -> bytes:
 
 
 def enable_halfwidth(xbe: bytes) -> bytes:
-    """Return a copy of `xbe` that looks up halfwidth characters in all text."""
-    end = HALFWIDTH_OFFSET + len(NOPS)
-    current = xbe[HALFWIDTH_OFFSET:end]
-    if current == NOPS:
-        raise ValueError('the halfwidth patch is already applied')
-    if current != HALFWIDTH_JUMP:
-        raise ValueError(f'expected 74 47 at 0x{HALFWIDTH_OFFSET:X}, '
-                         f'found {current.hex(" ") or "end of file"}')
-    return xbe[:HALFWIDTH_OFFSET] + NOPS + xbe[end:]
+    """Return a copy of `xbe` that draws ASCII characters at half width."""
+    patched = bytearray(xbe)
+    for offset, original, new in HALFWIDTH_PATCHES:
+        end = offset + len(original)
+        if xbe[offset:end] != original:
+            raise ValueError(f'0x{offset:X} does not hold the original code; '
+                             'start from an XBE without a halfwidth patch')
+        patched[offset:end] = new.ljust(len(original), NOP)
+    return bytes(patched)
 
 
 def read_translations(json_paths) -> list:
@@ -172,7 +223,7 @@ def cmd_insert(args):
 
 def cmd_halfwidth(args):
     write_patched(args, enable_halfwidth(args.xbe.read_bytes()))
-    print(f'Enabled halfwidth text in {args.output}')
+    print(f'Wrote {args.output}')
 
 
 def cmd_roundtrip(args):
@@ -202,7 +253,7 @@ def main():
     p.add_argument('output', type=Path, metavar='out.xbe')
     p.set_defaults(run=cmd_insert)
 
-    p = commands.add_parser('halfwidth', help='write an XBE with tighter Latin text everywhere')
+    p = commands.add_parser('halfwidth', help='write an XBE that draws ASCII text at half width')
     p.add_argument('xbe', type=Path)
     p.add_argument('output', type=Path, metavar='out.xbe')
     p.set_defaults(run=cmd_halfwidth)
