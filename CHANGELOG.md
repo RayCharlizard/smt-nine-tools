@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3 — unreleased
+## 0.3 — 2026-12-23
 
 **If you inserted dialogue with an earlier version, run `insert` again from the original scripts.** Earlier versions damaged any script in which a string changed length.
 
