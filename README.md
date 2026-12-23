@@ -2,9 +2,9 @@
 
 Tools and format documentation for translating **Shin Megami Tensei: Nine** (Xbox, 2002). They extract the game's text to JSON, put translations back, and make the engine draw English at half width, so that two letters take the space of one Japanese character.
 
-![The same line in Japanese, in English at the engine's original width, and in English at half width](docs/images/halfwidth.png)
+![A menu and a line of dialogue, in Japanese on the left and in half-width English on the right](docs/images/in-game.jpg)
 
-*Top: the original. Middle: English without the halfwidth patch. Bottom: English with it. Drawn by the game's own text renderer in a CPU emulator, not yet captured in-game.*
+*The original game and a translation made with these tools, in Cxbx-Reloaded.*
 
 ## Setup
 
@@ -37,21 +37,21 @@ A translation can be up to 126 bytes, whatever the length of the original. Place
 
 ## Menus, names and system text
 
-`xbe_tool.py` handles the roughly 3,650 strings inside `default.xbe`: demons, skills, items, places and menus. It uses the same JSON workflow.
+`xbe_tool.py` handles the 3,700 strings inside `default.xbe`: demons, skills, items, places and menus. It uses the same JSON workflow.
 
 ```bash
 python3 tools/xbe_tool.py extract default.xbe strings.json
 python3 tools/xbe_tool.py insert strings.json default.xbe translated.xbe
 ```
 
-These strings are replaced in place, so each translation must fit in its entry's `byte_length`, including one byte for the terminator. One-character labels such as 力 are not extracted.
+A translation should fit in its entry's `byte_length`, including one byte for the terminator. Many longer ones work too: `insert` moves them to free space and updates the code that uses them. If it can't, it tells you.
 
 ## Half-width English
 
-The engine draws every ASCII character as wide as a kanji, so an English line holds only 23 letters. Two commands change that to 46. **You need both:** the patched XBE loads the font files that the second command writes.
+The engine draws every ASCII character as wide as a kanji, so an English line holds only 23 letters. Two commands change that to 46. The first also fixes the places where the engine expects two bytes per character, such as the message log, and gives the name entry screen an English keyboard. **You need both:** the patched XBE loads the font files that the second command writes.
 
 ```bash
-python3 tools/xbe_tool.py halfwidth translated.xbe patched/default.xbe
+python3 tools/halfwidth_patch.py translated.xbe patched/default.xbe
 python3 tools/font_patch.py patch Media/SysFont patched/SysFont
 ```
 
@@ -65,7 +65,7 @@ Copy `default.xbe` and the three new `SysFont` files (`sys_h24.xpr`, `sys_h18.xp
 
 `roundtrip` puts the original text back through the full pipeline and confirms that nothing changes. It works on a script directory or an XBE. The unit tests need no game files: `python3 -m pytest`.
 
-The halfwidth patch was tested by running the game's own font loader and text renderer in a CPU emulator. English advances by exactly half a character, and 97,049 distinct Japanese script lines are drawn exactly as before. **Nothing in 0.3 has been tested in-game yet.**
+The halfwidth patch was tested in [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded) with a translation of the menus and the first two chapters: name entry, saving and loading, dialogue, menus, shops and battles. **It has not been tested on a real Xbox yet.**
 
 ## Credits
 

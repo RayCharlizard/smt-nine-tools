@@ -31,7 +31,7 @@ Versions before 0.3 only turned this on everywhere, by replacing the jump at `0x
 
 ## The patch
 
-`xbe_tool.py halfwidth` replaces two blocks of code in place and changes three file names:
+[`halfwidth_patch.py`](../tools/halfwidth_patch.py) makes every change in place and holds the commented assembly. The half width itself takes two blocks of code and three file names:
 
 | VA | File offset | Bytes | Change |
 |----|-------------|-------|--------|
@@ -39,11 +39,34 @@ Versions before 0.3 only turned this on everywhere, by replacing the jump at `0x
 | `0x151533` | `0x141533` | 54 | Drawing: codes from `0xF000` up advance by half. The table search that was here still works as before, in fewer bytes |
 | `0x338488`, `0x338494`, `0x3388E4` | `0x327028`, `0x327034`, `0x327484` | 1–4 | Load `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl` instead of `sys_f24.xpr`, `sys_f18.xpr` and `sysfont.tbl` |
 
-The commented assembly is in [`xbe_tool.py`](../tools/xbe_tool.py). No Shift-JIS character uses the codes `0xF020`–`0xF07E`, so Japanese text takes the same path as before. The fonts need glyphs for them, which [`font_patch.py`](FONT_SYSTEM.md) adds.
+No Shift-JIS character uses the codes `0xF020`–`0xF07E`, so Japanese text takes the same path as before. The fonts need glyphs for them, which [`font_patch.py`](FONT_SYSTEM.md) adds.
 
 The new file names matter because the game copies some files, including `sys_f18.xpr`, to its hard disk cache (`Z:`) and prefers the copy. On a console that had run the original game, a patched `sys_f18.xpr` would be ignored.
 
-Numbers that the game prints itself are ASCII too, so they also become half-width. They stay centred or right-aligned where the game asks for that, but a number padded with spaces to line up with something else could shift.
+Numbers that the game prints itself are ASCII too, so they also become half-width.
+
+### One byte per letter
+
+The rest of the patch corrects code that takes every character for two bytes:
+
+| VA | Problem in the original | Now |
+|----|-------------------------|-----|
+| `0x14E351` | Control codes such as `{name}` are ignored at odd offsets | Found at any offset |
+| `0x14E41E`, `0x152427` | A dialogue line with an odd number of bytes crashes the game, which runs past its line break | The end is found |
+| `0x15204D` | The message log loses the rest of a message after such a line | Rewritten for both kinds of text |
+| `0x15140F` | Centring ignores the width of the last line | All lines count |
+
+### The hero's name
+
+Surname (`0x587654`) and given name (`0x58765E`) hold up to 8 bytes and a terminator each: 4 kanji, or now 8 letters.
+
+- **Entry:** the keyboard has a page of capitals and a page of small letters instead of five of kana and symbols. X switches between them.
+- **Display:** the full name is printed as given name, space, surname.
+- **Old saves:** full-width letters in the names are converted when a save is loaded or listed. Japanese names stay as they are.
+
+### Layout
+
+About 30 coordinates move columns, mostly by 9 px, where English labels need more room than one or two kanji: gear in shops and fusion, building speeds, and Yes / No when saving. Two number formats lose a space, and the shops' status window a stray `+` that the original game shows as `6++ 4`.
 
 ## sysfont.tbl
 

@@ -7,7 +7,10 @@
 ### Half-width English
 
 - **Text is now really half-width:** 46 letters per dialogue line instead of 23. The earlier 2-byte patch only took 4 px off each letter, for about 28 per line.
-- New `xbe_tool.py halfwidth` applies the code patch. Start from an XBE without the 2-byte patch.
+- New `halfwidth_patch.py` applies the code patch. Start from an XBE without the 2-byte patch.
+- It also fixes what broke with one byte per letter: a crash after lines of odd length, control codes at odd offsets, text missing from the message log, and centring by the wrong line.
+- The hero's name is entered on an English keyboard, stored at half width and shown given name first. Names in old saves are converted when loaded.
+- Some columns and boxes have more room for English labels.
 - `font_patch.py patch` now adds a half-width glyph for every ASCII character, including punctuation, and is **required** with the code patch. It replaces `patch-f24` and `patch-f18`, and writes new files beside the original fonts.
 - The original glyphs and all Japanese text stay as they are. Centred and right-aligned English is now measured correctly.
 
@@ -31,6 +34,8 @@
 ### xbe_tool.py
 
 - `insert` accepts several JSON files and is all-or-nothing. It also checks that `%s`-style codes are kept and that line breaks are `\r\n`, and refuses an XBE that doesn't hold the original strings.
+- **Longer translations:** `insert` moves a string that no longer fits to free space, if it can find everything that refers to it.
+- One-character labels such as 力 are extracted.
 - Extraction drops about 90 strings of noise, no longer includes stray bytes from neighbouring data, and counts the padding after a string as usable space.
 - Removed `stats` and the category, quality and coherence fields.
 

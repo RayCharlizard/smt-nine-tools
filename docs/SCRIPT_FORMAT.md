@@ -66,13 +66,19 @@ The engine finds each string by adding up the lengths before it; it never scans 
 Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E32F`):
 
 - **126 bytes per string.** The length is a signed byte that includes the terminator. The longest original string is 46 bytes.
-- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes.
+- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, but `mgs_tool.py` can't know whether you use it.
 - **No plain `%`.** Dialogue is used as a `printf` format string. Write the full-width `％`.
 - **63 bytes for some strings.** Two script opcodes (`0x42`, `0x4E`) expand text into 64-byte slots. These are probably dialogue choices. `mgs_tool.py` cannot tell which strings they use, so it does not check this.
 
 It enforces the first three.
 
-A dialogue line has room for 46 ASCII characters with the [halfwidth patch](HALFWIDTH_SYSTEM.md), or 23 without. There is no line-break code: each line on screen is its own string.
+There is no line-break code: each line on screen is its own string. With the halfwidth patch, a line has room for this many ASCII characters:
+
+| Text | Letters |
+|---|---:|
+| Dialogue window (`RL`) | 46, or 44 in the third line, beside the arrow |
+| Speech bubbles (`EVE`, passers-by) | 25 |
+| Choices beside a picture (`RL`) | 12 |
 
 ## Control codes
 

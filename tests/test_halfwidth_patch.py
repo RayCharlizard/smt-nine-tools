@@ -17,7 +17,7 @@ def xbe(monkeypatch):
 
 
 def test_patches_are_the_ones_tested_in_the_game():
-    assert zlib.crc32(b''.join(new for _, new in sorted(PATCHES))) == 0x5AC09708
+    assert zlib.crc32(b''.join(new for _, new in sorted(PATCHES))) == 0x70F9A0F7
 
 
 def test_patches_do_not_overlap():

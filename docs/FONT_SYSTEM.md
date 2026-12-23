@@ -62,6 +62,8 @@ The results are saved as `sys_h24.xpr`, `sys_h18.xpr` and `syshalf.tbl`, the nam
 | `sys_f24` | 95 of the 276 empty tiles at the end |
 | `sys_f18` | 4 empty tiles, the 66 Cyrillic letters, the 24 Greek capitals and ω |
 
-No script line or XBE string uses those letters. Every other glyph keeps its tile and its code, including the original Latin letters, so full-width `Ａ` still works.
+No script line or XBE string uses those letters, so `sys_f24` loses its copies too: every free tile without a new glyph is emptied. Every other glyph keeps its tile and its code, including the original Latin letters, so full-width `Ａ` still works.
+
+When the game draws a tile, some pixels just above and to the left of it show as well. The common letters therefore get the tiles with the cleanest edges, and rare characters such as `~` and `Z` the ones beside Japanese glyphs.
 
 Only the blocks under the new glyphs are re-encoded. In `sys_f18` the 18px tiles don't line up with the 4px blocks, so 109 edge pixels of neighbouring tiles change slightly in shade.

@@ -93,6 +93,12 @@ def test_printf_codes_keep_their_order(xbe):
         insert(xbe, translate(xbe, 魔法='50%'))
 
 
+def test_percent_signs_are_escaped_only_beside_printf_codes(xbe):
+    insert(xbe, translate(xbe, **{'第%d章': '%d%%'}))
+    with pytest.raises(ValueError, match='printf codes'):
+        insert(xbe, translate(xbe, 魔法='50%%'))
+
+
 def test_line_breaks_must_be_crlf(xbe):
     insert(xbe, translate(xbe, 魔法='a\r\nb'))
     with pytest.raises(ValueError, match='must break lines with'):
@@ -124,6 +130,48 @@ def test_long_literals_move_with_their_references(xbe):
     assert patched[RDATA + 4:RDATA + 12] == bytes(8)
     for reference in references:
         assert patched[reference:reference + 4] == struct.pack('<I', ADDRESS + RDATA + 0x85)
+
+
+def test_short_texts_make_room_for_longer_ones(xbe):
+    xbe = bytearray(xbe)
+    struct.pack_into('<2I', xbe, DATA + 0x20, ADDRESS + RDATA + 4, ADDRESS + RDATA + 0x80)
+    patched = insert(bytes(xbe), translate(
+        xbe, 未編成='Fourteen chars', メニュー表示='Menu', 魔法='A'))
+    assert patched[RDATA + 0x80:RDATA + 0x90] == b'Fourteen chars\0\0'
+    assert patched[RDATA + 0x10:RDATA + 0x18] == b'A\0Menu\0\0'
+    assert struct.unpack_from('<2I', patched, DATA + 0x20) == (
+        ADDRESS + RDATA + 0x80, ADDRESS + RDATA + 0x12)
+
+
+def refer(xbe, instruction, offset):
+    """Put an instruction, up to the address of `offset` that ends it, before DATA + 0x24."""
+    code = instruction + struct.pack('<I', ADDRESS + offset)
+    return xbe[:DATA + 0x24 - len(code)] + code + xbe[DATA + 0x24:]
+
+
+@pytest.mark.parametrize('instruction', [
+    b'\x68',                    # push
+    b'\xc7\x80\x10\0\0\0',     # mov [eax+0x10]
+])
+def test_data_literals_that_the_code_passes_can_move(xbe, instruction):
+    xbe = refer(xbe, instruction, DATA + 4)
+    patched = insert(xbe, translate(xbe, ショット='Long shot', メニュー表示='Menu'))
+    target = patched.index(b'Long shot\0')
+    assert RDATA < target < DATA
+    assert patched[DATA + 0x20:DATA + 0x24] == struct.pack('<I', ADDRESS + target)
+
+
+def test_other_data_strings_stay(xbe):
+    xbe = refer(xbe, b'\0', DATA + 4)       # might be a pointer to the struct
+    with pytest.raises(ValueError, match='needs 10 bytes, 9 available, and cannot'):
+        insert(xbe, translate(xbe, ショット='Long shot', メニュー表示='Menu'))
+
+
+def test_labels_in_data_need_a_reference(xbe):
+    label = '\0力\0'.encode('cp932')
+    xbe = xbe[:DATA + 0x40] + label + xbe[DATA + 0x40 + len(label):]
+    assert '力' not in [e['text'] for e in extract(xbe)]
+    assert '力' in [e['text'] for e in extract(refer(xbe, b'\x68', DATA + 0x41))]
 
 
 def test_table_fields_use_their_whole_size(xbe, monkeypatch):

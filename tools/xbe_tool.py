@@ -2,8 +2,8 @@
 """Extract and insert the text embedded in SMT Nine's default.xbe.
 
 A translation is written in place if it fits the `byte_length` of its entry,
-terminator included. A longer one can still be used if it replaces a literal in
-.rdata: it moves to unused space there.
+terminator included. A longer one moves to unused space in .rdata if the string
+is a literal, that is, if the XBE only refers to it by its address.
 """
 
 import argparse
@@ -19,13 +19,16 @@ TERMINATED_TEXT = re.compile(rb'%s(?=\0)' % TEXT.pattern)
 
 FORMAT_CODE = re.compile(rb'%(?:[\d.]*[a-zA-Z]|\d|%)?')     # %s, %03d, a lone %, ...
 
+# Instructions that pass a literal on, up to its address: push, or mov [register+offset].
+PASS_ADDRESS = re.compile(rb'.{5}\x68|\xc7[\x80-\x83\x85-\x87].{4}', re.DOTALL)
+
 BARE_BREAK = re.compile(rb'(?<!\r)\n')
 
 # Two adjacent full-width characters, at least one of them a letter, digit or ？,
 # or a letter, digit or punctuation mark beside a printf code.
 JAPANESE = re.compile('{0}{1}|{1}{0}|[{2}！-～]{3}|{3}[{2}！-～]'.format(
     '[ぁ-ヶー一-龠々Ａ-ｚ０-９？]', '[^\0-\x7f]', 'ぁ-ヶー一-龠々', r'%[\d.]*[sd]'))
-# The one-character labels in .rdata and in table fields. Any others are symbols,
+# The one-character labels in literals and table fields. Any others are symbols,
 # placeholders or keys of an on-screen keyboard.
 LABELS = set('力運剣銃技率毒石魔瀕死吸反男女人姓名圏ＢＤＦＧＬＮＲ＋／')
 # What floats such as 0.3 (9A 99 99 3E) decode to. The game's text uses neither.
@@ -81,7 +84,8 @@ def find_strings(xbe: bytes, start: int, end: int, align: int):
             text = raw.decode('cp932')
         except UnicodeDecodeError:
             continue
-        known = JAPANESE.search(text) or text in LABELS and (align > 1 or field_size(offset))
+        known = JAPANESE.search(text) or text in LABELS and (
+            align > 1 or field_size(offset) or find_references(xbe, offset))
         if known and not FLOAT_NOISE.search(text) and not any(xbe[stop:slot_end]):
             yield offset, slot_end - offset, raw
 
@@ -116,10 +120,16 @@ def extract(xbe: bytes) -> list:
 
 
 def find_references(xbe: bytes, offset: int) -> list:
-    """List the places in the code and data that point to the .rdata literal at `offset`."""
+    """List the places in the code and data that point to the literal at `offset`.
+
+    In .data, where strings also sit inside structs, only those whose address
+    the code passes on directly count as literals.
+    """
     sections = read_sections(xbe)
-    start, _, address = sections['.rdata']
-    pointer = struct.pack('<I', offset - start + address)
+    section, address = next((name, offset - start + address)
+                            for name, (start, size, address) in sections.items()
+                            if start <= offset < start + size)
+    pointer = struct.pack('<I', address)
     found = []
     for name, align in ('.text', 1), ('.rdata', 4), ('.data', 4):
         start, size, _ = sections.get(name, (0, 0, 0))
@@ -128,6 +138,9 @@ def find_references(xbe: bytes, offset: int) -> list:
             if position % align == 0:
                 found.append(position)
             position = xbe.find(pointer, position + 1, start + size)
+    if section == '.data' and not all(PASS_ADDRESS.fullmatch(xbe, position - 6, position)
+                                      for position in found):
+        return []
     return found
 
 
@@ -135,7 +148,7 @@ def move_literals(xbe: bytes, patched: bytearray, literals: dict, long: dict) ->
     """Write each {offset: text} in `long` to unused space and redirect its references.
 
     `literals` maps the offset of every .rdata literal to its slot size. Returns
-    the offsets for which there is no reference or no room.
+    the offsets of texts that are not literals or for which there is no room.
     """
     start, _, address = read_sections(xbe)['.rdata']
     # The text that stays in each slot, and the free space as (size, offset).
@@ -215,14 +228,15 @@ def insert(xbe: bytes, entries: list) -> bytes:
             report(offset, r'must break lines with \r\n; the game drops a letter before a lone \n')
         if len(encoded) < slot:
             patched[offset:offset + slot] = encoded.ljust(slot, b'\0')
-        elif offset in literals:
+        elif field_size(offset):
+            report(offset, f'needs {len(encoded) + 1} bytes, {slot} available')
+        else:
             patched[offset:offset + slot] = bytes(slot)
             long[offset] = encoded
-        else:
-            report(offset, f'needs {len(encoded) + 1} bytes, {slot} available')
     if not problems:
         for offset in move_literals(xbe, patched, literals, long):
-            report(offset, f'needs {len(long[offset]) + 1} bytes, {literals[offset]} available, '
+            report(offset, f'needs {len(long[offset]) + 1} bytes, '
+                           f'{strings[offset]["byte_length"]} available, '
                            'and cannot be moved')
     if problems:
         raise ValueError('\n  '.join([f'{len(problems)} problem(s), nothing written:', *problems]))

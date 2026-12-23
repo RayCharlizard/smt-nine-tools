@@ -229,9 +229,9 @@ PATCHES = [
         75da              jne   0x211ba4
         5e                pop   esi
         c3                ret""")),
-    (0x200B30, machine_code('e918100000        jmp   0x211b4d           ; delete_letter')),
-    (0x146D6C, machine_code('e8faad0b0090      call  0x211b6b           ; convert_loaded')),
-    (0x145B1E, machine_code('e863c00b009090    call  0x211b86           ; convert_listed')),
+    (0x200B30, machine_code('e918100000        jmp   0x211b4d        ; delete_letter')),
+    (0x146D6C, machine_code('e8faad0b0090      call  0x211b6b        ; convert_loaded')),
+    (0x145B1E, machine_code('e863c00b009090    call  0x211b86        ; convert_listed')),
     (0x145B05, machine_code("""\
         8d4708            lea   eax, [edi+8]       ; surname and given name swapped
         50                push  eax
@@ -246,12 +246,12 @@ PATCHES = [
     (0x51CA40, KEY_TABLE + b'%s %s\0'),
     (0x2016C9, machine_code('8d0c55e0d85200    lea   ecx, [edx*2+0x52d8e0]  ; capitals')),
     (0x2016D5, machine_code('8d0c5558d95200    lea   ecx, [edx*2+0x52d958]  ; small letters')),
-    (0x2016AC, machine_code('d80578d03100      fadd  dword [0x31d078]   ; keys 4 px to the right')),
+    (0x2016AC, machine_code('d80578d03100      fadd  dword [0x31d078]  ; keys 4 px to the right')),
     (0x2015D9, machine_code('8b04b5ccd85200    mov   eax, [esi*4+0x52d8cc]  ; tabs 4 and 5 of 5')),
-    (0x20160C, machine_code('83fe02            cmp   esi, 2             ; tabs')),
-    (0x201F15, machine_code('83f801            cmp   eax, 1             ; last tab')),
+    (0x20160C, machine_code('83fe02            cmp   esi, 2          ; tabs')),
+    (0x201F15, machine_code('83f801            cmp   eax, 1          ; last tab')),
     (0x202652, machine_code('c7466c01000000    mov   dword [esi+0x6c], 1  ; last page')),
-    (0x2026A3, machine_code('83f801            cmp   eax, 1             ; last page')),
+    (0x2026A3, machine_code('83f801            cmp   eax, 1          ; last page')),
     (0x201FB7, machine_code("""\
         83766c01          xor   dword [esi+0x6c], 1  ; X changes case, not kana
         ebf4              jmp   0x211fb1""")),
@@ -261,8 +261,8 @@ PATCHES = [
     (0x202019, machine_code("""\
         53                push  ebx                ; no voicing marks
         e9a5010000        jmp   0x2121c4""")),
-    (0x200DA9, machine_code('9090              nop                      ; was shr edx, 1')),
-    (0x201052, machine_code('d80d7ca73100      fmul  dword [0x31a77c]   ; cursor: 9 px, was 18')),
+    (0x200DA9, machine_code('9090              nop                   ; was shr edx, 1')),
+    (0x201052, machine_code('d80d7ca73100      fmul  dword [0x31a77c]  ; cursor: 9 px, was 18')),
     (0x202A8B, machine_code('d80d7ca73100      fmul  dword [0x31a77c]')),
     (0x51D0E4, struct.pack('<I', 9)),               # width of the cursor
 
@@ -285,22 +285,47 @@ PATCHES = [
 
     # ---- Layout: 9 px more for labels ----
 
-    (0x11B2A8, machine_code('8d83b3000000      lea   eax, [ebx+0xb3]    ; building speeds')),
-    (0x11D765, machine_code('05cf000000        add   eax, 0xcf          ; values of gear')),
+    (0x11B2A8, machine_code('8d83b3000000      lea   eax, [ebx+0xb3] ; building speeds')),
+    (0x11D765, machine_code('05cf000000        add   eax, 0xcf       ; values of gear')),
     (0x11D77A, machine_code('81c1cf000000      add   ecx, 0xcf')),
     (0x11D7D0, machine_code('05cf000000        add   eax, 0xcf')),
     (0x11D7FC, machine_code('05cf000000        add   eax, 0xcf')),
     (0x11DA01, machine_code('81c3cf000000      add   ebx, 0xcf')),
     (0x11DA29, machine_code('81c3cf000000      add   ebx, 0xcf')),
-    (0x11D80E, machine_code('83c043            add   eax, 0x43          ; icons of gear, 13 px')),
+    (0x11D80E, machine_code('83c043            add   eax, 0x43       ; icons of gear, 13 px')),
     (0x11DA8F, machine_code('83c343            add   ebx, 0x43')),
+    (0x104DB6, machine_code('681e010000        push  0x11e           ; fused gear: effect')),
+    (0x104DCF, machine_code('685d010000        push  0x15d')),
+    (0x104DF5, machine_code('688a010000        push  0x18a')),
+    (0x104E1B, machine_code('688a010000        push  0x18a')),
+    (0x104E7F, machine_code('68fc010000        push  0x1fc')),
+    (0x108AE2, machine_code('6818010000        push  0x118           ; gear to fuse: effect')),
+    (0x108AFD, machine_code('685a010000        push  0x15a')),
+    (0x108B21, machine_code('6887010000        push  0x187')),
+    (0x108B4D, machine_code('6887010000        push  0x187')),
+    (0x108C0F, machine_code('68f3000000        push  0xf3            ; values of fused gear')),
+    (0x108C91, machine_code('68f3000000        push  0xf3')),
+    (0x108D13, machine_code('68f3000000        push  0xf3')),
+    (0x114D3B, machine_code('81c1bd000000      add   ecx, 0xbd       ; gear on sale: skill')),
+    (0x114D73, machine_code('81c2f3000000      add   edx, 0xf3')),
+    (0x114DB6, machine_code('81c1f3000000      add   ecx, 0xf3')),
+    (0x115338, machine_code('83c148            add   ecx, 0x48       ; armor on sale: spells')),
+    (0x1153A6, machine_code('83c248            add   edx, 0x48')),
+    (0x1446D8, machine_code('68f4000000        push  0xf4            ; Yes / No in save boxes')),
+    (0x1446ED, machine_code('683b010000        push  0x13b')),
+    (0x144702, machine_code('6875010000        push  0x175')),
+    (0x144794, machine_code('68f4000000        push  0xf4')),
+    (0x1447A9, machine_code('683b010000        push  0x13b')),
+    (0x1447BE, machine_code('6875010000        push  0x175')),
 
     # DRIVE parts: ' +300' instead of '+ 300', which would touch the label.
     (0x3256B8, b'%+5d'),
     (0x3256C0, b'%+3d'),
+    # A stray + in the shops' status window, which showed '6++ 4'.
+    (0x3AB630, b'%2d\0'),
 ]
 # Of all the bytes that PATCHES replaces, one after the other.
-ORIGINAL_CRC = 0xEAE7D891
+ORIGINAL_CRC = 0xCFF0CB70
 
 
 def apply_patches(xbe: bytes) -> bytes:
