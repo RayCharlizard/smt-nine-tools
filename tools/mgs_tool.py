@@ -64,9 +64,6 @@ def encode_text(text):
         token = match.group()
         where = f'{token!r} at position {match.start()}'
         if token[1:-1] in PLACEHOLDERS:
-            if len(out) % 2:
-                raise ValueError(f'{where} starts at an odd byte, where the game ignores it; '
-                                 'add or remove one ASCII character before it')
             out += PLACEHOLDERS[token[1:-1]]
         elif re.fullmatch(r'\{x[0-9a-fA-F]{2}\}', token):
             out.append(int(token[2:4], 16))

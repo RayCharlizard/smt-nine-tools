@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add half-width Latin letters to SMT Nine's system fonts.
 
-They only appear in an XBE patched with `xbe_tool.py halfwidth`. See
+They only appear in an XBE patched with halfwidth_patch.py. See
 docs/HALFWIDTH_SYSTEM.md for how the two fit together.
 """
 
@@ -30,6 +30,9 @@ EMPTY = b'..'
 # sys_f18 has only 4 usable empty tiles, so it also gives up letters that no text in the game uses.
 UNUSED = ('АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя'
           'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩω')
+
+# From the least to the most rare in English text. These get the tiles next to Japanese letters.
+RARE = 'Z%;&QX[]{}=>*<#$@^_`|~\\'
 
 GLYPH_COLOR = (197, 198, 222)  # brightness of the original dialogue glyphs
 
@@ -80,25 +83,58 @@ def join_table(sections):
     return b''.join(struct.pack('<I', 2 * len(codes)) + b''.join(codes) for codes in sections)
 
 
-def assign_tiles(codes):
-    """Give each ASCII character an unused tile.
-
-    Returns the updated codes and the tile number of each character.
-    """
+def find_free_tiles(codes):
+    """Return the tiles that no text needs, each with the index of its code."""
     unused = [char.encode('cp932') for char in UNUSED]
-    free, tile, usable = [], 0, True
+    free, tile, usable = {}, 0, True
     for i, code in enumerate(codes):
         if code in (b'HN', b'ZN'):  # not tiles: these start and end the halfwidth section,
             usable = code == b'ZN'  # where the renderer doesn't look for our codes
             continue
         if usable and (code == EMPTY or code in unused):
-            free.append((code != EMPTY, i, tile))
+            free[tile] = i
         tile += 1
+    return free
 
-    codes, tiles = list(codes), {}
-    for char, (_, i, tile) in zip(ASCII, sorted(free)):
-        codes[i] = struct.pack('>H', HALFWIDTH | char)
-        tiles[chr(char)] = tile
+
+def locate(tile, font):
+    """Return the page of a tile and the position of its top left pixel."""
+    per_row = PAGE_PIXELS // font.pitch
+    page, tile = divmod(tile, per_row ** 2)
+    row, col = divmod(tile, per_row)
+    return page, col * font.pitch, row * font.pitch
+
+
+def count_bleed(xpr, font, free):
+    """Count, for each free tile, the foreign pixels that show at its edge.
+
+    The game also draws some of the pixels just above and left of a tile.
+    """
+    owned = {locate(tile, font) for tile in free}
+    pages, bleed = {}, {}
+    for tile in free:
+        page, x, y = locate(tile, font)
+        if page not in pages:
+            pages[page] = decode_page(xpr, page).getchannel('A').load()
+        edge = ([(x - 1, y - 1)] + [(x + i, y - 1) for i in range(font.pitch)]
+                + [(x - 1, y + i) for i in range(font.pitch)])
+        bleed[tile] = sum(pages[page][px, py] > 0 for px, py in edge
+                          if px >= 0 and py >= 0
+                          and (page, px - px % font.pitch, py - py % font.pitch) not in owned)
+    return bleed
+
+
+def assign_tiles(codes, free, bleed):
+    """Give each ASCII character a free tile, the common ones the cleanest.
+
+    Returns the updated codes and the tile number of each character.
+    """
+    chars = sorted(map(chr, ASCII), key=RARE.find)
+    order = sorted(free, key=lambda tile: (bleed[tile], codes[free[tile]] != EMPTY, tile))
+    tiles = dict(zip(chars, order))
+    codes = list(codes)
+    for char, tile in tiles.items():
+        codes[free[tile]] = struct.pack('>H', HALFWIDTH | ord(char))
     return codes, tiles
 
 
@@ -139,22 +175,25 @@ def render_glyph(char, ttf, font):
     ImageDraw.Draw(fill).text(origin, char, 255, ttf, anchor='ms')
     ImageDraw.Draw(shape).text(origin, char, 255, ttf, anchor='ms', stroke_width=1)
     tile = Image.composite(Image.new('RGB', size, GLYPH_COLOR), Image.new('RGB', size), fill)
+    shape.paste(0, (0, font.pitch - 1, font.pitch, font.pitch))  # shows above the tile below
     tile.putalpha(shape.point(lambda v: 255 if v >= 128 else 0))
     return tile
 
 
-def draw_tiles(xpr, font, tiles):
-    """Return a copy of the font file with a glyph drawn on each character's tile."""
+def draw_tiles(xpr, font, free, tiles):
+    """Return a copy of the font file with a glyph on each character's tile.
+
+    The other free tiles become empty.
+    """
     xpr = bytearray(xpr)
     ttf = load_font(font.size)
-    per_row = PAGE_PIXELS // font.pitch
+    glyphs = {tile: render_glyph(char, ttf, font) for char, tile in tiles.items()}
+    blank = Image.new('RGBA', (font.pitch, font.pitch))
     blocks = {}
-    for char, tile in tiles.items():
-        page, tile = divmod(tile, per_row ** 2)
-        row, col = divmod(tile, per_row)
-        x, y = col * font.pitch, row * font.pitch
+    for tile in free:
+        page, x, y = locate(tile, font)
         image, touched = blocks.setdefault(page, (decode_page(xpr, page), set()))
-        image.paste(render_glyph(char, ttf, font), (x, y))
+        image.paste(glyphs.get(tile, blank), (x, y))
         touched |= {(bx, by)
                     for by in range(y // 4, (y + font.pitch + 3) // 4)
                     for bx in range(x // 4, (x + font.pitch + 3) // 4)}
@@ -174,8 +213,9 @@ def cmd_patch(args):
         xpr, font = read_font(args.input / expected.name)
         if font != expected:
             raise ValueError(f'{args.input / expected.name}: this is {font.name}')
-        sections[i], tiles = assign_tiles(sections[i])
-        outputs[font.patched_name] = draw_tiles(xpr, font, tiles)
+        free = find_free_tiles(sections[i])
+        sections[i], tiles = assign_tiles(sections[i], free, count_bleed(xpr, font, free))
+        outputs[font.patched_name] = draw_tiles(xpr, font, free, tiles)
     outputs[PATCHED_TABLE] = join_table(sections)
 
     args.output.mkdir(parents=True, exist_ok=True)

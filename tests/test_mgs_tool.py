@@ -72,7 +72,6 @@ def test_text_round_trip(raw, text):
     ('hi {name', 'not a placeholder'),
     ('héllo', "'é' at position 1"),
     ('a\nb', 'control character'),
-    ('Hi {name}', 'odd byte'),
 ])
 def test_encode_text_rejects(text, message):
     with pytest.raises(ValueError, match=message):

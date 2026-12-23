@@ -9,7 +9,8 @@ pytest.importorskip('PIL')
 
 from tools import font_patch
 from tools.font_patch import (EMPTY, FILE_SIZE, FONTS, HEADER_SIZE, PAGE_SIZE, assign_tiles,
-                              decode_page, draw_tiles, join_table, split_table)
+                              count_bleed, decode_page, draw_tiles, find_free_tiles, join_table,
+                              split_table)
 
 F18, F24 = FONTS
 KANJI = struct.pack('<HHI', 0xC5FA, 0x1082, 0x12345678)
@@ -40,14 +41,30 @@ def test_table_is_split_per_font():
     assert join_table(split_table(table)) == table
 
 
-def test_characters_take_empty_tiles_first_then_unused_letters():
-    before = codes('亜АБΑω') + [EMPTY, b'HN', EMPTY, b'ZN'] + codes('α') + [EMPTY] * 90
-    after, tiles = assign_tiles(before)
+def test_empty_tiles_and_unused_letters_are_free():
+    table = codes('亜А') + [EMPTY, b'HN', EMPTY, b'ZN'] + codes('αΩ') + [EMPTY]
     # HN and ZN have no tile. The renderer can't find our codes between them.
-    assert [tiles[c] for c in CHARS] == [5, *range(8, 98), 1, 2, 3, 4]
-    assert after == (codes('亜') + [b'\xf0{', b'\xf0|', b'\xf0}', b'\xf0~', b'\xf0 ']
-                     + [b'HN', EMPTY, b'ZN'] + codes('α')
-                     + [bytes((0xF0, c)) for c in range(0x21, 0x7B)])
+    assert find_free_tiles(table) == {1: 1, 2: 2, 5: 7, 6: 8}
+
+
+def test_common_characters_get_the_cleanest_tiles():
+    before = codes('亜АБ') + [EMPTY] * 93
+    free = {tile: tile for tile in range(1, 96)}
+    after, tiles = assign_tiles(before, free, dict.fromkeys(free, 0) | {50: 7, 60: 9})
+    assert (tiles[' '], tiles['!']) == (3, 4)   # an empty tile rather than an unused letter
+    assert (tiles['~'], tiles['\\']) == (50, 60)
+    assert sorted(tiles) == CHARS and sorted(tiles.values()) == sorted(free)
+    assert after[0] == before[0]
+    assert all(after[tile] == bytes((0xF0, ord(char))) for char, tile in tiles.items())
+
+
+def test_only_letters_of_the_game_bleed(xpr, font):
+    per_row = 512 // font.pitch
+    free = [0, 1, per_row, per_row + 1, per_row + 2]
+    xpr = xpr.replace(KANJI, struct.pack('<HHI', 1, 0, 0))    # opaque
+    pitch = font.pitch
+    assert count_bleed(xpr, font, free) == {
+        0: 0, 1: 0, per_row: 0, per_row + 1: 0, per_row + 2: pitch}
 
 
 def test_empty_block_is_transparent():
@@ -56,13 +73,14 @@ def test_empty_block_is_transparent():
     assert indices == 0xFFFFFFFF
 
 
-def test_only_the_given_tiles_are_drawn(xpr, font):
+def test_only_free_tiles_change(xpr, font):
     per_row = 512 // font.pitch
     tiles = {'A': 0, 'g': per_row + 2, '#': per_row ** 2 * 8 + 5}   # pages 0, 0 and 8
-    patched = draw_tiles(xpr, font, tiles)
+    patched = draw_tiles(xpr, font, [*tiles.values(), 40], tiles)
     ttf = font_patch.load_font(font.size)
     covered = set()
-    for char, (page, row, col) in {'A': (0, 0, 0), 'g': (0, 1, 2), '#': (8, 0, 5)}.items():
+    places = {'A': (0, 0, 0), 'g': (0, 1, 2), '#': (8, 0, 5), ' ': (0, *divmod(40, per_row))}
+    for char, (page, row, col) in places.items():
         x, y = col * font.pitch, row * font.pitch
         box = x, y, x + font.pitch, y + font.pitch
         glyph = font_patch.render_glyph(char, ttf, font).getchannel('A')
@@ -108,8 +126,8 @@ def test_command_line(tmp_path, monkeypatch, xpr, font):
     assert not out.exists()
 
     run('patch', source, out)
-    ascii_codes = [bytes((0xF0, ord(c))) for c in CHARS]
-    assert split_table((out / 'syshalf.tbl').read_bytes()) == [ascii_codes, ascii_codes]
+    ascii_codes = {bytes((0xF0, ord(c))) for c in CHARS}
+    assert [set(s) for s in split_table((out / 'syshalf.tbl').read_bytes())] == [ascii_codes] * 2
     assert all((out / name).stat().st_size == FILE_SIZE for name in ('sys_h18.xpr', 'sys_h24.xpr'))
     assert (source / 'sysfont.tbl').read_bytes() == table
 

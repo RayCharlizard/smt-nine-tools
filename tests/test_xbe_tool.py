@@ -2,14 +2,14 @@
 import json
 import struct
 import sys
-import zlib
 
 import pytest
 
 from tools import xbe_tool
-from tools.xbe_tool import HALFWIDTH_PATCHES, enable_halfwidth, extract, insert
+from tools.xbe_tool import extract, insert
 
 RDATA, DATA = 0x400, 0x500
+ADDRESS = 0x20000       # of file offset 0 in memory
 
 
 @pytest.fixture
@@ -21,7 +21,8 @@ def xbe():
     struct.pack_into('<II', image, 0x11C, 2, base + 0x200)
     for i, (name, offset) in enumerate([(b'.rdata', RDATA), (b'.data', DATA)]):
         image[0x300 + i * 16:0x300 + i * 16 + len(name)] = name
-        struct.pack_into('<III', image, 0x200 + i * 0x38 + 12, offset, 0x100, base + 0x300 + i * 16)
+        struct.pack_into('<5I', image, 0x200 + i * 0x38 + 4,
+                         ADDRESS + offset, 0x100, offset, 0x100, base + 0x300 + i * 16)
 
     def put(offset, data):
         image[offset:offset + len(data)] = data
@@ -33,6 +34,9 @@ def xbe():
     put(RDATA + 0x44, '第%d章'.encode('cp932'))
     put(RDATA + 0x50, '力'.encode('cp932') * 2 + b'\0\7')     # not padded: not a literal
     put(RDATA + 0x60, '%sから%d'.encode('cp932'))
+    put(RDATA + 0x70, '男'.encode('cp932'))                   # one of the known labels
+    put(RDATA + 0x78, '々'.encode('cp932'))                   # any other single character
+    put(RDATA + 0x80, 'メニュー表示'.encode('cp932'))
     put(DATA + 2, b'\x1c\x01' + 'ショット'.encode('cp932') + b'\0\x07')  # id, name, next field
     return bytes(image)
 
@@ -48,6 +52,8 @@ def test_extract_finds_only_whole_strings(xbe):
         ('魔法', RDATA + 0x10, 8),     # 5 bytes, padded to 8
         ('第%d章', RDATA + 0x44, 8),
         ('%sから%d', RDATA + 0x60, 12),
+        ('男', RDATA + 0x70, 4),
+        ('メニュー表示', RDATA + 0x80, 16),
         ('ショット', DATA + 4, 9),      # no padding claimed inside a struct
     ]
 
@@ -69,7 +75,7 @@ def test_later_translation_wins(xbe):
 
 
 @pytest.mark.parametrize('translation, reason', [
-    ('Too long', 'needs 9 bytes, 8 available'),
+    ('Too long', 'needs 9 bytes, 8 available, and cannot be moved'),
     ('Café', "'é' is not in Shift-JIS"),
     ('a\0b', 'null character'),
     ('Magic%s', 'printf codes'),
@@ -104,39 +110,27 @@ def test_insert_rejects_a_patched_xbe(xbe):
         insert(insert(xbe, entries), entries)
 
 
-def test_insert_rejects_slots_from_old_extractions(xbe):
-    # Versions before 0.3 included a struct's id bytes in the string.
-    old = {'id': 0, 'file_offset': DATA + 2, 'byte_length': 11,
-           'raw_hex': xbe[DATA + 2:DATA + 12].hex(), 'translation': 'Shot'}
-    with pytest.raises(ValueError, match='not text; extract again'):
-        insert(xbe, [old])
-    with pytest.raises(ValueError, match='overlaps'):
-        insert(xbe, [old, *translate(xbe, ショット='Shot')])
+def test_long_literals_move_with_their_references(xbe):
+    xbe = bytearray(xbe)
+    references = DATA + 0x20, DATA + 0x40
+    for reference in references:
+        struct.pack_into('<I', xbe, reference, ADDRESS + RDATA + 4)
+    xbe = bytes(xbe)
+    with pytest.raises(ValueError, match='cannot be moved'):    # no room
+        insert(xbe, translate(xbe, 未編成='No party'))
+
+    patched = insert(xbe, translate(xbe, 未編成='No party', メニュー表示='Menu'))
+    assert patched[RDATA + 0x80:RDATA + 0x90] == b'Menu\0No party\0\0\0'
+    assert patched[RDATA + 4:RDATA + 12] == bytes(8)
+    for reference in references:
+        assert patched[reference:reference + 4] == struct.pack('<I', ADDRESS + RDATA + 0x85)
 
 
-def test_halfwidth_patch():
-    xbe = bytearray(0x328000)
-    for offset, original, _ in HALFWIDTH_PATCHES:
-        xbe[offset:offset + len(original)] = original
-    patched = enable_halfwidth(bytes(xbe))
-
-    # Exactly the code that was run against the game's own renderer.
-    assert zlib.crc32(patched[0x141343:0x14136A]) == 0xEFB1B939
-    assert zlib.crc32(patched[0x141533:0x141569]) == 0xED760237
-    assert patched[0x13E41E:0x13E425].hex() == '838610140000ff'
-    assert patched[0x142427:0x142434].hex() == '83be10140000000f8ffd030000'
-    assert patched[0x327028:0x327040] == b'sys_h24.xpr\0sys_h18.xpr\0'
-    assert patched[0x327484:0x327490] == b'syshalf.tbl\0'
-    for start, end in ((0x13E41E, 0x13E425), (0x141343, 0x14136A), (0x141533, 0x141569),
-                       (0x142427, 0x142434), (0x327028, 0x327490)):
-        patched = patched[:start] + xbe[start:end] + patched[end:]
-    assert patched == xbe       # nothing else changed
-
-    with pytest.raises(ValueError, match='does not hold the original code'):
-        enable_halfwidth(enable_halfwidth(bytes(xbe)))
-    xbe[0x141537:0x141539] = b'\x90\x90'      # the patch of earlier versions
-    with pytest.raises(ValueError, match='^0x141533 does not'):
-        enable_halfwidth(bytes(xbe))
+def test_table_fields_use_their_whole_size(xbe, monkeypatch):
+    monkeypatch.setattr(xbe_tool, 'FIELDS', [(DATA + 2, 0x20, 1, 2, 17)])
+    assert extract(xbe)[-1]['byte_length'] == 17
+    patched = insert(xbe.replace(b'\0\7', b'\0\0'), translate(xbe, ショット='Sixteen letters!'))
+    assert patched[DATA + 2:DATA + 22] == b'\x1c\x01Sixteen letters!\0\0'
 
 
 @pytest.fixture
