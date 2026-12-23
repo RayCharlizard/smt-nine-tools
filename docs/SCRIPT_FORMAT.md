@@ -66,11 +66,11 @@ The engine finds each string by adding up the lengths before it; it never scans 
 Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E32F`):
 
 - **126 bytes per string.** The length is a signed byte that includes the terminator. The longest original string is 46 bytes.
-- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, but `mgs_tool.py` can't know whether you use it.
+- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, so `mgs_tool.py` does not check it.
 - **No plain `%`.** Dialogue is used as a `printf` format string. Write the full-width `％`.
-- **63 bytes for some strings.** Two script opcodes (`0x42`, `0x4E`) expand text into 64-byte slots. These are probably dialogue choices. `mgs_tool.py` cannot tell which strings they use, so it does not check this.
+- **62 bytes for a choice**, or the title above a list of choices. The engine copies them into 64-byte slots and ends odd lengths with two NULs. Control codes are filled in first, with up to 16 bytes each. The longest original is 34 bytes.
 
-It enforces the first three.
+`mgs_tool.py` enforces the others, counting each control code in a choice as 16 bytes.
 
 There is no line-break code: each line on screen is its own string. With the halfwidth patch, a line has room for this many ASCII characters:
 
@@ -79,6 +79,39 @@ There is no line-break code: each line on screen is its own string. With the hal
 | Dialogue window (`RL`) | 46, or 44 in the third line, beside the arrow |
 | Speech bubbles (`EVE`, passers-by) | 25 |
 | Choices beside a picture (`RL`) | 12 |
+
+## Code
+
+Code is a list of instructions: an opcode byte, then its operands. The engine's table of 116 handlers is at `0x3C2B50`, and `mgs_tool.py` has the operand size of each. With them, all 1,780 sub-scripts decode from end to end, every label falls on an instruction, and every string is used exactly once, in order.
+
+These are the instructions that shape a conversation. A *label* is an index into section 1, a *string* an index into section 2.
+
+| Opcode | Operands | Meaning |
+|---|---|---|
+| `01` | uint16, string, uint16 | Open a speech bubble; the string is the speaker |
+| `02` | string | Line of text |
+| `03` | uint16 | Close the bubble |
+| `04` | float | Pause; if negative, wait for a button |
+| `11` | label | Go to |
+| `12` | label | Call |
+| `13` | uint16, uint16 | Go to a label in another sub-script (indexes into sections 3 and 4) |
+| `15` | uint32, condition | If the condition is false, skip to this offset |
+| `16` | | End of an if block. An `else` (`18`) or `else if` (`15`) may follow |
+| `18` | uint32 | Else; the offset is the end of its block |
+| `1A` | string, label | Choice, and where it leads |
+| `1C` | | Go to one of the labels listed with `1D`. It tries them in order, each with a chance of weight / total, and starts over if all fail, so two equal weights give 67% and 33% |
+| `1D` | label, uint16 | Possible label and its weight |
+| `21`, `2F`, `55`, `72` | string | Text in other places, such as the real-world scenes and place names |
+| `26` | string | Title above a list of choices |
+| `58` | float, string, label | Choice with a price |
+
+Offsets are relative to the sub-script. A condition is `value, comparison, value, join`, repeated until the join is 1:
+
+- **Value:** a type byte, then nothing (0), a float (1), or two uint16 (2–4). Type 3 is a game variable.
+- **Comparison:** 1 `==`, 2 `!=`, 3 `>`, 4 `<`, 5 `>=`, 6 `<=`. 7–12 are special tests with only a right-hand value.
+- **Join:** 1 end, 2 and, 3 or. The engine works from left to right: `a or b and c` means `(a or b) and c`.
+
+`14`, `31` and `32` change a variable. Their operands are two values.
 
 ## Control codes
 

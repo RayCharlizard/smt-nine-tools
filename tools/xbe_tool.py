@@ -214,11 +214,11 @@ def insert(xbe: bytes, entries: list) -> bytes:
             continue
         slot, original = string['byte_length'], bytes.fromhex(entry['raw_hex'])
         text = str(entry['translation'])
-        encoded = b''
         try:
             encoded = text.encode('cp932')
         except UnicodeEncodeError as e:
             report(offset, f'{text[e.start]!r} is not in Shift-JIS')
+            continue
         if b'\0' in encoded:
             report(offset, 'contains a null character')
         codes = FORMAT_CODE.findall(original)

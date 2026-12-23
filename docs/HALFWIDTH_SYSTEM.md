@@ -66,7 +66,7 @@ Surname (`0x587654`) and given name (`0x58765E`) hold up to 8 bytes and a termin
 
 ### Layout
 
-About 30 coordinates move columns, mostly by 9 px, where English labels need more room than one or two kanji: gear in shops and fusion, building speeds, and Yes / No when saving. Two number formats lose a space, and the shops' status window a stray `+` that the original game shows as `6++ 4`.
+About 30 coordinates move columns, mostly by 9 px, where English labels need more room than one or two kanji: gear in shops and fusion, building speeds, and Yes / No when saving. The fusion screens have not been checked in the game yet. Two number formats lose a space, and the shops' status window a stray `+` that the original game shows as `6++ 4`.
 
 ## sysfont.tbl
 
