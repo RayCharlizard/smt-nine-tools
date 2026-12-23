@@ -13,8 +13,10 @@ def table(strings):
             + struct.pack('<H', sum(lengths) % 65536) + b''.join(s + b'\0' for s in strings))
 
 
-def script(strings, code=b'CODE'):
-    labels = struct.pack('<HHI', 1, 4, 18) + b'\x06\x06\x00START\0'
+def script(strings, code=b'\x0f' * 4, labels=(('START', 18),)):
+    names = table([name.encode() for name, _ in labels])
+    labels = struct.pack(f'<HH{len(labels)}I', len(labels), 4 * len(labels),
+                         *(offset for _, offset in labels)) + names[2:]
     text, targets, target_labels = table(strings), table([b'OTHER']), table([b'START'])
     offsets, pos = [], 18 + len(code)
     for part in (labels, text, targets):
@@ -198,3 +200,55 @@ def test_foreign_json_is_refused(tmp_path, content):
     path.write_text(content)
     with pytest.raises(ValueError, match='not in the format'):
         mgs.read_translations([path])
+
+
+def test_choices_are_limited_to_63_bytes(src, tmp_path):
+    source = [b'line', b'choice']
+    code = b'\x02\0\0' b'\x1a\1\0\0\0'
+    (src / 'a.mgs').write_bytes(script(source, code))
+    fits = translate(tmp_path / '1.json', 'a.mgs', 'a.mgs', source, {0: 'x' * 126, 1: 'y' * 63})
+    mgs.insert([fits], src, tmp_path / 'out')
+    long = translate(tmp_path / '2.json', 'a.mgs', 'a.mgs', source, {1: 'y' * 64})
+    with pytest.raises(ValueError, match='64 bytes; the limit for a choice is 63'):
+        mgs.insert([long], src, tmp_path / 'out2')
+
+
+def test_read_shows_the_conversation(src, capsys):
+    strings = [b'\xff\x04', b'Hello.', b'Got money?', b'No', b'\xff\x07', b'Bye.']
+    start = (b'\x01\xff\xff\0\0\0\0' b'\x02\1\0' b'\x04\0\0\x80\xbf' b'\x02\2\0'
+             b'\x15\x3a\0\0\0' b'\x03\x09\0\1\0' b'\5' b'\1\0\0\x40\x43' b'\1'
+             b'\x1a\3\0\1\0' b'\x16'
+             b'\x18\x49\0\0\0' b'\x58\0\0\xc8\x42\4\0\2\0')
+    no = b'\x1d\0\0\1\0' b'\x1d\2\0\3\0' b'\x1c'
+    bye = b'\x02\5\0' b'\x13\0\0\0\0'
+    labels = ('START', 18), ('NO', 18 + len(start)), ('BYE', 18 + len(start + no))
+    (src / 'a.mgs').write_bytes(script(strings, start + no + bye, labels))
+    mgs.read(src / 'a.mgs', [])
+    assert capsys.readouterr().out == '''
+=== a.mgs ===
+
+[START]
+     0  {demon}:
+     1    Hello.
+          ---
+     2    Got money?
+        if var9.1 >= 192
+     3      > No -> NO
+        else
+     4      > {price} (100) -> BYE
+
+[NO]
+        random: START 25%, BYE 75%
+
+[BYE]
+     5    Bye.
+        go to OTHER / START
+'''
+
+
+def test_read_refuses_unknown_code_and_names(src):
+    (src / 'a.mgs').write_bytes(script([b'one'], b'\x80'))
+    with pytest.raises(ValueError, match='unknown opcode 80 at 0x12'):
+        mgs.read(src / 'a.mgs', [])
+    with pytest.raises(ValueError, match='no sub-script nope'):
+        mgs.read(src / 'a.mgs', ['nope'])

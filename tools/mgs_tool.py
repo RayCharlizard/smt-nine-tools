@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract and insert the text in SMT Nine's .mgs/.mgp script files.
+"""Extract, read and insert the text in SMT Nine's .mgs/.mgp script files.
 
 Text is Shift-JIS (cp932). Control codes appear as {placeholders}, and any byte
 with no character of its own as {xHH}. See docs/SCRIPT_FORMAT.md.
@@ -16,6 +16,7 @@ from typing import NamedTuple
 MAGIC = b'\x7e\x00'
 HEADER_SIZE = 18            # magic + four uint32 section offsets
 MAX_STRING = 126            # the length is a signed byte and counts the terminator
+MAX_CHOICE = 63             # the engine copies choices into 64-byte slots
 
 PLACEHOLDERS = {
     'surname': b'\xff\x01',
@@ -175,6 +176,142 @@ def rebuild(data, filename, texts):
     return bytes(out)
 
 
+# --- Code ---------------------------------------------------------------------
+
+# Operand bytes of opcodes 00-73, 16 to a row, read from the engine's handlers.
+# IF and ASSIGN vary, so _instructions() measures them.
+OPERANDS = bytes.fromhex("""
+    00 06 02 02 04 06 04 18 04 1a 04 1a 1a 02 02 00
+    00 02 02 04 00 00 00 00 04 00 04 00 00 04 02 00
+    04 02 00 00 00 00 02 00 06 00 08 02 02 08 02 02
+    00 00 00 02 02 04 02 04 00 00 00 02 02 19 04 02
+    02 14 12 12 22 0a 04 19 16 05 02 08 06 06 21 02
+    1c 04 02 02 04 02 02 04 08 08 04 00 04 02 00 02
+    02 04 02 00 02 00 06 1a 08 02 04 06 02 02 08 02
+    02 02 02 02""")
+SPEAKER, WAIT, GOTO, CALL, RUN, IF, ENDIF, ELSE = 0x01, 0x04, 0x11, 0x12, 0x13, 0x15, 0x16, 0x18
+CHOICE, RANDOM, TITLE, OFFER = 0x1a, 0x1d, 0x26, 0x58
+ASSIGN = (0x14, 0x31, 0x32)
+# Where each opcode that uses text keeps the string's index.
+TEXT = {SPEAKER: 2, 0x02: 0, CHOICE: 0, 0x21: 0, TITLE: 0, 0x2f: 0, 0x55: 0, OFFER: 4, 0x72: 0}
+COMPARE = {1: '==', 2: '!=', 3: '>', 4: '<', 5: '>=', 6: '<='}
+JOIN = {2: ' and ', 3: ' or '}
+
+
+def _parse_value(code, pos):
+    """Read a value. Returns (text, next position)."""
+    kind, pos = code[pos], pos + 1
+    if kind == 0:
+        return '', pos
+    if kind == 1:
+        return f'{struct.unpack_from("<f", code, pos)[0]:g}', pos + 4
+    return 'var{}.{}'.format(*struct.unpack_from('<2H', code, pos)), pos + 4
+
+
+def _parse_condition(code, pos):
+    """Read a condition. Returns (text, next position)."""
+    text = ''
+    while True:
+        left, pos = _parse_value(code, pos)
+        compare = code[pos]
+        right, pos = _parse_value(code, pos + 1)
+        text += f'{left} {COMPARE.get(compare, f"test{compare}")} {right}'.strip()
+        join, pos = code[pos], pos + 1
+        if join not in JOIN:
+            return text, pos
+        text += JOIN[join]
+
+
+def _instructions(data, script):
+    """Yield (offset, opcode, operands) for each instruction in a sub-script."""
+    end = script.start + _section_offsets(data, script)[0]
+    code, pos = data[script.start:end], HEADER_SIZE
+    while pos < len(code):
+        start, op, pos = pos, code[pos], pos + 1
+        if op >= len(OPERANDS):
+            raise ValueError(f'{script.name}: unknown opcode {op:02X} at 0x{start:X}')
+        if op == IF:
+            _, pos = _parse_condition(code, pos + 4)
+        elif op in ASSIGN:
+            _, pos = _parse_value(code, _parse_value(code, pos)[1])
+        else:
+            pos += OPERANDS[op]
+        if pos > len(code):
+            raise ValueError(f'{script.name}: code ends inside opcode {op:02X} at 0x{start:X}')
+        yield start, op, code[start + 1:pos]
+
+
+def _read_labels(data, script):
+    """Return [(name, offset)] for the labels in a sub-script."""
+    pos = script.start + _section_offsets(data, script)[0]
+    count, = struct.unpack_from('<H', data, pos)
+    offsets = struct.unpack_from(f'<{count}I', data, pos + 4)
+    names, _ = read_strings(struct.pack('<H', count) + data[pos + 4 + count * 4:script.end], 0)
+    return [(name.decode('ascii'), offset) for name, offset in zip(names, offsets)]
+
+
+def find_choices(data, script):
+    """Return the indexes of the choices, and of the titles above them."""
+    return {struct.unpack_from('<H', args, TEXT[op])[0]
+            for _, op, args in _instructions(data, script) if op in (CHOICE, TITLE, OFFER)}
+
+
+def format_script(data, script):
+    """Yield a sub-script's text line by line, as conversations."""
+    strings = [decode_text(raw) for raw in read_text(data, script)]
+    targets = script.start + _section_offsets(data, script)[2]
+    subscripts, end = read_strings(data, targets)
+    entries, _ = read_strings(data, end)
+    labels = _read_labels(data, script)
+    ends, turned, closed, rolls = [], False, False, []    # `ends`: where the open ifs end
+
+    def note(text):
+        return f'{"":8}{"    " * len(ends)}{text}'
+
+    for offset, op, args in _instructions(data, script):
+        while ends and offset >= ends[-1]:
+            ends.pop()
+        for name, start in labels:
+            if start == offset:
+                yield f'\n[{name}]'
+        if rolls and op != RANDOM:
+            total = sum(weight for _, weight in rolls)
+            yield note('random: ' + ', '.join(f'{name} {100 * weight / total:.0f}%'
+                                              for name, weight in rolls))
+            rolls = []
+        if op in (IF, ELSE):
+            yield note('else' if op == ELSE else
+                       f'{"else " if closed else ""}if {_parse_condition(args, 4)[0]}')
+            ends.append(*struct.unpack_from('<I', args))
+        elif op == WAIT:
+            turned = args[3] >= 0x80            # below zero: until a button is pressed
+        elif op == RANDOM:
+            label, weight = struct.unpack('<2H', args)
+            rolls.append((labels[label][0], weight))
+        elif op in (GOTO, CALL):
+            label, = struct.unpack('<H', args)
+            yield note(f'{"go to" if op == GOTO else "call"} {labels[label][0]}')
+        elif op == RUN:
+            subscript, entry = struct.unpack('<2H', args)
+            yield note(f'go to {subscripts[subscript].decode()} / {entries[entry].decode()}')
+        elif op in TEXT:
+            index, = struct.unpack_from('<H', args, TEXT[op])
+            text = strings[index]
+            if op == SPEAKER:
+                text += ':'
+            elif op in (CHOICE, OFFER):
+                price = f' ({struct.unpack_from("<f", args)[0]:g})' if op == OFFER else ''
+                label = struct.unpack_from('<H', args, TEXT[op] + 2)[0]
+                text = f'> {text}{price} -> {labels[label][0]}'
+            else:
+                if turned:
+                    yield note('  ---')
+                text = '  ' + text
+            turned = False
+            yield f'{index:6}  {"    " * len(ends)}{text}'
+        closed = op == ENDIF
+
+
 # --- Commands -----------------------------------------------------------------
 
 def load_dir(script_dir):
@@ -207,6 +344,21 @@ def extract(script_dir, json_path):
     print(f'Extracted {count} strings to {json_path}')
 
 
+def read(path, subscripts):
+    sys.stdout.reconfigure(encoding='utf-8')
+    path = Path(path)
+    data = path.read_bytes()
+    scripts = find_scripts(data, path.name)
+    unknown = set(subscripts) - {s.name for s in scripts}
+    if unknown:
+        raise ValueError(f'{path} has no sub-script {", ".join(sorted(unknown))}')
+    for script in scripts:
+        if script.name in subscripts or not subscripts and read_text(data, script):
+            print(f'\n=== {script.name} ===')
+            for line in format_script(data, script):
+                print(line)
+
+
 def read_translations(json_paths):
     """Merge translated entries as {(file, sub-script, index): (entry, json path)}."""
     merged = {}
@@ -224,7 +376,7 @@ def read_translations(json_paths):
     return merged
 
 
-def encode_translation(entry, strings):
+def encode_translation(entry, strings, choices):
     """Encode a translation for its slot in `strings`, or raise ValueError."""
     if strings is None:
         raise ValueError('no such sub-script')
@@ -237,8 +389,9 @@ def encode_translation(entry, strings):
         raise ValueError('translation contains a NUL byte')
     if b'%' in encoded:
         raise ValueError('the game treats % as a printf code; use the full-width ％')
-    if len(encoded) > MAX_STRING:
-        raise ValueError(f'translation is {len(encoded)} bytes; the limit is {MAX_STRING}')
+    limit, kind = (MAX_CHOICE, 'choice') if entry['index'] in choices else (MAX_STRING, 'string')
+    if len(encoded) > limit:
+        raise ValueError(f'translation is {len(encoded)} bytes; the limit for a {kind} is {limit}')
     return encoded
 
 
@@ -248,11 +401,14 @@ def insert(json_paths, script_dir, out_dir):
     files = load_dir(script_dir)
     translations = read_translations(json_paths)
 
+    choices = {(filename, script.name): find_choices(data, script)
+               for filename in {key[0] for key in translations} & files.keys()
+               for data in [files[filename][0]] for script in find_scripts(data, filename)}
     changed, problems = {}, []
     for (filename, name, index), (entry, json_path) in translations.items():
         texts = files.get(filename, (b'', {}))[1]
         try:
-            encoded = encode_translation(entry, texts.get(name))
+            encoded = encode_translation(entry, texts.get(name), choices.get((filename, name)))
         except ValueError as e:
             problems.append(f'{json_path}: {filename} / {name} / {index}: {e}')
             continue
@@ -292,6 +448,14 @@ def main():
     p.set_defaults(run=lambda a: extract(a.script_dir, a.json_path))
 
     p = commands.add_parser(
+        'read', help='print a script as conversations',
+        description='Show who speaks, the choices and where each one leads. The numbers are '
+                    'the "index" values in the JSON file.')
+    p.add_argument('script', help='an .mgs or .mgp file')
+    p.add_argument('subscripts', metavar='sub-script', nargs='*', help='default: all with text')
+    p.set_defaults(run=lambda a: read(a.script, a.subscripts))
+
+    p = commands.add_parser(
         'insert', help='write a script directory with translations applied',
         description='Apply every entry that has a "translation". With several JSON files, '
                     'later ones win. If anything is wrong, nothing is written.')
@@ -307,6 +471,8 @@ def main():
     args = parser.parse_args()
     try:
         args.run(args)
+    except BrokenPipeError:     # `read ... | head`
+        sys.stdout = None
     except (OSError, ValueError) as e:
         sys.exit(f'error: {e}')
 
