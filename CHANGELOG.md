@@ -1,13 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- New `mgs_tool.py read` prints a script as conversations: speakers, pages, choices and where they lead, conditions, and the odds of random replies.
-- `insert` now refuses choices over 62 bytes, which would overflow the engine's buffer.
-- `insert` refuses a translation that ends in half a control code, such as `{xff}`.
-- SCRIPT_FORMAT.md describes the script code.
-- Corrected: `insert` does not check for control codes at odd offsets, as the 0.3 notes said. They need the half-width patch.
-
 ## 0.3 — 2026-12-23
 
 **If you inserted dialogue with an earlier version, run `insert` again from the original scripts.** Earlier versions damaged any script in which a string changed length.
@@ -35,8 +27,9 @@
   | `{br}` | `{item}` |
   | `{varb}` | `{count}` |
 
+- New `read` prints a script as conversations: speakers, pages, choices and where they lead, conditions, and the odds of random replies.
 - `insert` accepts several JSON files, so a translation can be split into batches.
-- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, plain `%` and stray `{`.
+- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, choices over 62, incomplete control codes, plain `%` and stray `{`.
 - Translations can contain Japanese and full-width characters.
 
 ### xbe_tool.py
@@ -56,6 +49,7 @@
 ### Documentation
 
 - Corrected throughout against the game files and the disassembled engine.
+- SCRIPT_FORMAT.md describes the script code.
 
 `extract` no longer overwrites an existing file. JSON from earlier versions still works, apart from the renamed placeholders and about 110 XBE entries, mostly skill names, that included stray bytes. `insert` reports both.
 
