@@ -52,7 +52,7 @@ $ python3 tools/mgs_tool.py read Media/Script/EVE.mgp EV1_09
 
 It works on translated scripts too, unless the patch rearranged their code.
 
-A translation can be up to 126 bytes, or 62 for a choice, whatever the length of the original. Placeholders such as `{name}` and `{item}` stand for values the game fills in. [SCRIPT_FORMAT.md](docs/SCRIPT_FORMAT.md) lists them, along with the engine's limits.
+A translation can be up to 126 bytes, or 62 for a choice, whatever the length of the original. Placeholders such as `{name}` and `{item}` stand for values the game fills in. Without the half-width patch below, they only work after an even number of bytes. [SCRIPT_FORMAT.md](docs/SCRIPT_FORMAT.md) lists them, along with the engine's limits.
 
 ## Menus, names and system text
 
@@ -74,7 +74,7 @@ python3 tools/halfwidth_patch.py translated.xbe patched/default.xbe
 python3 tools/font_patch.py patch Media/SysFont patched/SysFont
 ```
 
-Copy `default.xbe` and the three new `SysFont` files (`sys_h24.xpr`, `sys_h18.xpr`, `syshalf.tbl`) into the game, next to the originals. Japanese text doesn't change, so a partial translation still looks right.
+Replace the game's `default.xbe`, `Media/Script` and `Media/Scriptf` with your versions, and add the three new `SysFont` files (`sys_h24.xpr`, `sys_h18.xpr`, `syshalf.tbl`) next to the originals. Japanese text doesn't change, so a partial translation still looks right.
 
 [HALFWIDTH_SYSTEM.md](docs/HALFWIDTH_SYSTEM.md) explains the code and [FONT_SYSTEM.md](docs/FONT_SYSTEM.md) the fonts. `decode-page` saves a font page as a PNG.
 
@@ -84,7 +84,7 @@ Copy `default.xbe` and the three new `SysFont` files (`sys_h24.xpr`, `sys_h18.xp
 
 `roundtrip` puts the original text back through the full pipeline and confirms that nothing changes. It works on a script directory or an XBE. The unit tests need no game files: `python3 -m pytest`.
 
-The halfwidth patch was tested in [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded) with a translation of the menus and the first two chapters: name entry, saving and loading, dialogue, menus, shops and battles. **It has not been tested on a real Xbox yet.**
+The halfwidth patch was tested in [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded) with a translation of the menus and the first two chapters: name entry, saving and loading, dialogue, menus, shops and battles, but not demon fusion. **It has not been tested on a real Xbox yet.**
 
 ## Credits
 

@@ -66,11 +66,11 @@ The engine finds each string by adding up the lengths before it; it never scans 
 Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E32F`):
 
 - **126 bytes per string.** The length is a signed byte that includes the terminator. The longest original string is 46 bytes.
-- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, but `mgs_tool.py` can't know whether you use it.
+- **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, so `mgs_tool.py` does not check it.
 - **No plain `%`.** Dialogue is used as a `printf` format string. Write the full-width `％`.
 - **62 bytes for a choice**, or the title above a list of choices. The engine copies them into 64-byte slots and ends odd lengths with two NULs. Control codes are filled in first, with up to 16 bytes each. The longest original is 34 bytes.
 
-`mgs_tool.py` enforces all four. It counts each control code in a choice as 16 bytes.
+`mgs_tool.py` enforces the others, counting each control code in a choice as 16 bytes.
 
 There is no line-break code: each line on screen is its own string. With the halfwidth patch, a line has room for this many ASCII characters:
 

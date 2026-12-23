@@ -142,6 +142,7 @@ def test_insert_writes_every_script_and_nothing_else(src, tmp_path):
     ('a.mgs', 'a.mgs', b'one', 0, 'a{x00}b', 'NUL'),
     ('a.mgs', 'a.mgs', b'one', 0, 'x' * 127, '127 bytes'),
     ('a.mgs', 'a.mgs', b'one', 0, '50% off', 'printf'),
+    ('a.mgs', 'a.mgs', b'one', 0, 'A{xff}', 'inside a control code'),
 ])
 def test_a_problem_stops_the_whole_insert(src, tmp_path, filename, subscript, raw, index, text,
                                           message):
@@ -279,13 +280,19 @@ def test_conditions_read_from_left_to_right():
     (b'\x80', 'unknown opcode 80 at 0x12'),
     (b'\x02\0', 'code ends inside opcode 02 at 0x12'),
     (b'\x15', 'code ends inside opcode 15 at 0x12'),
-    (b'\x02\xff\xff', 'a.mgs is damaged'),
-    (b'\x1d\0\0\0\0\x1c', 'a.mgs is damaged'),
+    (b'\x02\xff\xff', 'is damaged'),
+    (b'\x1d\0\0\0\0\x1c', 'is damaged'),
 ])
 def test_read_refuses_damaged_code(src, code, message):
     (src / 'a.mgs').write_bytes(script([b'one'], code))
     with pytest.raises(ValueError, match=message):
         mgs.read(src / 'a.mgs', [])
+
+
+def test_read_refuses_a_damaged_container(src):
+    (src / 'a.mgp').write_bytes(b'\x7e\0\xff\xff')
+    with pytest.raises(ValueError, match='is damaged'):
+        mgs.read(src / 'a.mgp', [])
 
 
 def test_read_refuses_unknown_names(src):

@@ -4,7 +4,9 @@
 
 - New `mgs_tool.py read` prints a script as conversations: speakers, pages, choices and where they lead, conditions, and the odds of random replies.
 - `insert` now refuses choices over 62 bytes, which would overflow the engine's buffer.
+- `insert` refuses a translation that ends in half a control code, such as `{xff}`.
 - SCRIPT_FORMAT.md describes the script code.
+- Corrected: `insert` does not check for control codes at odd offsets, as the 0.3 notes said. They need the half-width patch.
 
 ## 0.3 — 2026-12-23
 
@@ -34,7 +36,7 @@
   | `{varb}` | `{count}` |
 
 - `insert` accepts several JSON files, so a translation can be split into batches.
-- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, control codes at odd offsets, plain `%` and stray `{`.
+- `insert` writes nothing if any translation has a problem, instead of skipping it. It now also catches stale JSON, strings over 126 bytes, plain `%` and stray `{`.
 - Translations can contain Japanese and full-width characters.
 
 ### xbe_tool.py

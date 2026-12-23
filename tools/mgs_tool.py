@@ -367,18 +367,20 @@ def read(path, subscripts):
     sys.stdout.reconfigure(encoding='utf-8')
     path = Path(path)
     data = path.read_bytes()
-    scripts = find_scripts(data, path.name)
-    unknown = set(subscripts) - {s.name for s in scripts}
-    if unknown:
-        raise ValueError(f'{path} has no sub-script {", ".join(sorted(unknown))}')
-    for script in scripts:
-        if script.name in subscripts or not subscripts and read_text(data, script):
-            print(f'\n=== {script.name} ===')
-            try:
+    try:
+        scripts = find_scripts(data, path.name)
+        unknown = set(subscripts) - {s.name for s in scripts}
+        if unknown:
+            raise ValueError(f'no sub-script {", ".join(sorted(unknown))}')
+        for script in scripts:
+            if script.name in subscripts or not subscripts and read_text(data, script):
+                print(f'\n=== {script.name} ===')
                 for line in format_script(data, script):
                     print(line)
-            except (IndexError, struct.error, ZeroDivisionError):
-                raise ValueError(f'{path}: {script.name} is damaged') from None
+    except (IndexError, struct.error, UnicodeDecodeError, ZeroDivisionError) as e:
+        raise ValueError(f'{path} is damaged: {e}') from None
+    except ValueError as e:
+        raise ValueError(f'{path}: {e}') from None
 
 
 def read_translations(json_paths):
@@ -409,6 +411,8 @@ def encode_translation(entry, strings, choices):
     encoded = encode_text(str(entry['translation']))
     if b'\0' in encoded:
         raise ValueError('translation contains a NUL byte')
+    if encoded.endswith(b'\xff'):
+        raise ValueError('translation ends inside a control code')
     if b'%' in encoded:
         raise ValueError('the game treats % as a printf code; use the full-width ％')
     if len(encoded) > MAX_STRING:
