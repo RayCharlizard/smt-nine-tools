@@ -123,9 +123,12 @@ def test_halfwidth_patch():
     # Exactly the code that was run against the game's own renderer.
     assert zlib.crc32(patched[0x141343:0x14136A]) == 0xEFB1B939
     assert zlib.crc32(patched[0x141533:0x141569]) == 0xED760237
+    assert patched[0x13E41E:0x13E425].hex() == '838610140000ff'
+    assert patched[0x142427:0x142434].hex() == '83be10140000000f8ffd030000'
     assert patched[0x327028:0x327040] == b'sys_h24.xpr\0sys_h18.xpr\0'
     assert patched[0x327484:0x327490] == b'syshalf.tbl\0'
-    for start, end in (0x141343, 0x14136A), (0x141533, 0x141569), (0x327028, 0x327490):
+    for start, end in ((0x13E41E, 0x13E425), (0x141343, 0x14136A), (0x141533, 0x141569),
+                       (0x142427, 0x142434), (0x327028, 0x327490)):
         patched = patched[:start] + xbe[start:end] + patched[end:]
     assert patched == xbe       # nothing else changed
 

@@ -72,6 +72,14 @@ HALFWIDTH_PATCHES = [
         81f9b4883300      cmp  ecx, 0x3388b4
         72ed              jb   0x151551
         eb1a              jmp  0x151580""")),
+    # Dialogue is revealed two bytes at a time, which only suits Japanese. A line with
+    # an odd number of bytes made the search for its line break run past the text and crash.
+    (0x13E41E, bytes.fromhex('838610140000fe'),
+     machine_code('838610140000ff        add  dword [esi+0x1410], -1  ; was -2')),
+    (0x142427, bytes.fromhex('83be1014000000 0f85fd030000'),
+     machine_code("""\
+        83be1014000000    cmp  dword [esi+0x1410], 0
+        0f8ffd030000      jg   0x152831             ; was jne: -1 is finished too""")),
     # The fonts that font_patch.py writes. New names keep the game from using an
     # original font it has cached on the console's hard disk.
     (0x327028, b'sys_f24.xpr', b'sys_h24.xpr'),
