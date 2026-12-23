@@ -202,15 +202,31 @@ def test_foreign_json_is_refused(tmp_path, content):
         mgs.read_translations([path])
 
 
-def test_choices_are_limited_to_63_bytes(src, tmp_path):
-    source = [b'line', b'choice']
-    code = b'\x02\0\0' b'\x1a\1\0\0\0'
-    (src / 'a.mgs').write_bytes(script(source, code))
-    fits = translate(tmp_path / '1.json', 'a.mgs', 'a.mgs', source, {0: 'x' * 126, 1: 'y' * 63})
-    mgs.insert([fits], src, tmp_path / 'out')
-    long = translate(tmp_path / '2.json', 'a.mgs', 'a.mgs', source, {1: 'y' * 64})
-    with pytest.raises(ValueError, match='64 bytes; the limit for a choice is 63'):
-        mgs.insert([long], src, tmp_path / 'out2')
+CHOICE = b'\x1a\0\0\0\0'
+
+
+@pytest.mark.parametrize('text, size', [
+    ('y' * 62, None),
+    ('y' * 63, 63),
+    ('y' * 46 + '{name}', None),
+    ('y' * 47 + '{name}', 63),          # a placeholder grows when the game fills it in
+])
+def test_choices_must_fit_their_slot(src, tmp_path, text, size):
+    (src / 'a.mgs').write_bytes(script([b'choice', b'line'], CHOICE + b'\x02\1\0'))
+    path = translate(tmp_path / 't.json', 'a.mgs', 'a.mgs', [b'choice', b'line'],
+                     {0: text, 1: 'x' * 126})
+    if size:
+        with pytest.raises(ValueError, match=f'is {size} bytes, .* the limit for a choice is 62'):
+            mgs.insert([path], src, tmp_path / 'out')
+    else:
+        mgs.insert([path], src, tmp_path / 'out')
+
+
+def test_insert_warns_when_it_cannot_find_the_choices(src, tmp_path, capsys):
+    (src / 'a.mgs').write_bytes(script([b'choice'], CHOICE + b'\x80'))
+    path = translate(tmp_path / 't.json', 'a.mgs', 'a.mgs', [b'choice'], {0: 'y' * 100})
+    mgs.insert([path], src, tmp_path / 'out')
+    assert 'unknown opcode 80 at 0x17; choice lengths not checked' in capsys.readouterr().err
 
 
 def test_read_shows_the_conversation(src, capsys):
@@ -238,7 +254,7 @@ def test_read_shows_the_conversation(src, capsys):
      4      > {price} (100) -> BYE
 
 [NO]
-        random: START 25%, BYE 75%
+        random: START 31%, BYE 69%
 
 [BYE]
      5    Bye.
@@ -246,9 +262,33 @@ def test_read_shows_the_conversation(src, capsys):
 '''
 
 
-def test_read_refuses_unknown_code_and_names(src):
-    (src / 'a.mgs').write_bytes(script([b'one'], b'\x80'))
-    with pytest.raises(ValueError, match='unknown opcode 80 at 0x12'):
+def test_random_labels_favour_the_first():
+    assert mgs._odds([1, 1]) == pytest.approx([2 / 3, 1 / 3])
+    assert mgs._odds([0, 5]) == [0, 1]
+
+
+def test_conditions_read_from_left_to_right():
+    def condition(*joins):
+        return b''.join(b'\3\1\0\2\0' b'\1' b'\0' + bytes([join]) for join in joins)
+    test = 'var1.2 =='
+    assert mgs._parse_condition(condition(3, 2, 1), 0)[0] == f'({test} or {test}) and {test}'
+    assert mgs._parse_condition(condition(2, 3, 1), 0)[0] == f'{test} and {test} or {test}'
+
+
+@pytest.mark.parametrize('code, message', [
+    (b'\x80', 'unknown opcode 80 at 0x12'),
+    (b'\x02\0', 'code ends inside opcode 02 at 0x12'),
+    (b'\x15', 'code ends inside opcode 15 at 0x12'),
+    (b'\x02\xff\xff', 'a.mgs is damaged'),
+    (b'\x1d\0\0\0\0\x1c', 'a.mgs is damaged'),
+])
+def test_read_refuses_damaged_code(src, code, message):
+    (src / 'a.mgs').write_bytes(script([b'one'], code))
+    with pytest.raises(ValueError, match=message):
         mgs.read(src / 'a.mgs', [])
+
+
+def test_read_refuses_unknown_names(src):
+    (src / 'a.mgs').write_bytes(script([b'one']))
     with pytest.raises(ValueError, match='no sub-script nope'):
         mgs.read(src / 'a.mgs', ['nope'])

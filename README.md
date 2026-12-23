@@ -50,9 +50,9 @@ $ python3 tools/mgs_tool.py read Media/Script/EVE.mgp EV1_09
      7  > もらわない　 -> CONTENUE
 ```
 
-It works on translated scripts too.
+It works on translated scripts too, unless the patch rearranged their code.
 
-A translation can be up to 126 bytes, or 63 for a choice, whatever the length of the original. Placeholders such as `{name}` and `{item}` stand for values the game fills in. [SCRIPT_FORMAT.md](docs/SCRIPT_FORMAT.md) lists them, along with the engine's limits.
+A translation can be up to 126 bytes, or 62 for a choice, whatever the length of the original. Placeholders such as `{name}` and `{item}` stand for values the game fills in. [SCRIPT_FORMAT.md](docs/SCRIPT_FORMAT.md) lists them, along with the engine's limits.
 
 ## Menus, names and system text
 

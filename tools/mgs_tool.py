@@ -16,7 +16,8 @@ from typing import NamedTuple
 MAGIC = b'\x7e\x00'
 HEADER_SIZE = 18            # magic + four uint32 section offsets
 MAX_STRING = 126            # the length is a signed byte and counts the terminator
-MAX_CHOICE = 63             # the engine copies choices into 64-byte slots
+MAX_CHOICE = 62             # 64-byte slots, and odd lengths end in two NULs
+MAX_VALUE = 16              # bytes a control code can fill in: the longest demon name
 
 PLACEHOLDERS = {
     'surname': b'\xff\x01',
@@ -210,15 +211,17 @@ def _parse_value(code, pos):
 
 def _parse_condition(code, pos):
     """Read a condition. Returns (text, next position)."""
-    text = ''
+    text, join = '', None
     while True:
         left, pos = _parse_value(code, pos)
         compare = code[pos]
         right, pos = _parse_value(code, pos + 1)
         text += f'{left} {COMPARE.get(compare, f"test{compare}")} {right}'.strip()
-        join, pos = code[pos], pos + 1
+        last, join, pos = join, code[pos], pos + 1
         if join not in JOIN:
             return text, pos
+        if (last, join) == (3, 2):
+            text = f'({text})'              # the engine works from left to right
         text += JOIN[join]
 
 
@@ -230,12 +233,15 @@ def _instructions(data, script):
         start, op, pos = pos, code[pos], pos + 1
         if op >= len(OPERANDS):
             raise ValueError(f'{script.name}: unknown opcode {op:02X} at 0x{start:X}')
-        if op == IF:
-            _, pos = _parse_condition(code, pos + 4)
-        elif op in ASSIGN:
-            _, pos = _parse_value(code, _parse_value(code, pos)[1])
-        else:
-            pos += OPERANDS[op]
+        try:
+            if op == IF:
+                _, pos = _parse_condition(code, pos + 4)
+            elif op in ASSIGN:
+                _, pos = _parse_value(code, _parse_value(code, pos)[1])
+            else:
+                pos += OPERANDS[op]
+        except (IndexError, struct.error):
+            pos = len(code) + 1
         if pos > len(code):
             raise ValueError(f'{script.name}: code ends inside opcode {op:02X} at 0x{start:X}')
         yield start, op, code[start + 1:pos]
@@ -254,6 +260,19 @@ def find_choices(data, script):
     """Return the indexes of the choices, and of the titles above them."""
     return {struct.unpack_from('<H', args, TEXT[op])[0]
             for _, op, args in _instructions(data, script) if op in (CHOICE, TITLE, OFFER)}
+
+
+def _odds(weights):
+    """Return the chance of each random label.
+
+    The engine tries each label in order, with a chance of weight / total,
+    and starts over if all fail. This favours the first ones.
+    """
+    chances, left = [], 1
+    for weight in weights:
+        chances.append(left * weight / sum(weights))
+        left -= chances[-1]
+    return [chance / sum(chances) for chance in chances]
 
 
 def format_script(data, script):
@@ -275,9 +294,9 @@ def format_script(data, script):
             if start == offset:
                 yield f'\n[{name}]'
         if rolls and op != RANDOM:
-            total = sum(weight for _, weight in rolls)
-            yield note('random: ' + ', '.join(f'{name} {100 * weight / total:.0f}%'
-                                              for name, weight in rolls))
+            names, weights = zip(*rolls)
+            yield note('random: ' + ', '.join(f'{name} {chance:.0%}' for name, chance
+                                              in zip(names, _odds(weights))))
             rolls = []
         if op in (IF, ELSE):
             yield note('else' if op == ELSE else
@@ -355,8 +374,11 @@ def read(path, subscripts):
     for script in scripts:
         if script.name in subscripts or not subscripts and read_text(data, script):
             print(f'\n=== {script.name} ===')
-            for line in format_script(data, script):
-                print(line)
+            try:
+                for line in format_script(data, script):
+                    print(line)
+            except (IndexError, struct.error, ZeroDivisionError):
+                raise ValueError(f'{path}: {script.name} is damaged') from None
 
 
 def read_translations(json_paths):
@@ -389,9 +411,12 @@ def encode_translation(entry, strings, choices):
         raise ValueError('translation contains a NUL byte')
     if b'%' in encoded:
         raise ValueError('the game treats % as a printf code; use the full-width ％')
-    limit, kind = (MAX_CHOICE, 'choice') if entry['index'] in choices else (MAX_STRING, 'string')
-    if len(encoded) > limit:
-        raise ValueError(f'translation is {len(encoded)} bytes; the limit for a {kind} is {limit}')
+    if len(encoded) > MAX_STRING:
+        raise ValueError(f'translation is {len(encoded)} bytes; the limit is {MAX_STRING}')
+    size = len(encoded) + (MAX_VALUE - 2) * encoded.count(b'\xff')
+    if entry['index'] in choices and size > MAX_CHOICE:
+        raise ValueError(f'translation is {size} bytes, counting {MAX_VALUE} per placeholder; '
+                         f'the limit for a choice is {MAX_CHOICE}')
     return encoded
 
 
@@ -401,14 +426,19 @@ def insert(json_paths, script_dir, out_dir):
     files = load_dir(script_dir)
     translations = read_translations(json_paths)
 
-    choices = {(filename, script.name): find_choices(data, script)
-               for filename in {key[0] for key in translations} & files.keys()
-               for data in [files[filename][0]] for script in find_scripts(data, filename)}
+    choices, translated = {}, {key[:2] for key in translations}
+    for filename, (data, _) in files.items():
+        for script in find_scripts(data, filename):
+            if (filename, script.name) in translated:
+                try:
+                    choices[filename, script.name] = find_choices(data, script)
+                except ValueError as e:     # some translation patches rearrange the code
+                    print(f'warning: {filename}: {e}; choice lengths not checked', file=sys.stderr)
     changed, problems = {}, []
     for (filename, name, index), (entry, json_path) in translations.items():
         texts = files.get(filename, (b'', {}))[1]
         try:
-            encoded = encode_translation(entry, texts.get(name), choices.get((filename, name)))
+            encoded = encode_translation(entry, texts.get(name), choices.get((filename, name), ()))
         except ValueError as e:
             problems.append(f'{json_path}: {filename} / {name} / {index}: {e}')
             continue

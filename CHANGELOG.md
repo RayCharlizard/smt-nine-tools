@@ -3,7 +3,7 @@
 ## Unreleased
 
 - New `mgs_tool.py read` prints a script as conversations: speakers, pages, choices and where they lead, conditions, and the odds of random replies.
-- `insert` now refuses choices over 63 bytes, which would overflow the engine's buffer.
+- `insert` now refuses choices over 62 bytes, which would overflow the engine's buffer.
 - SCRIPT_FORMAT.md describes the script code.
 
 ## 0.3 — 2026-12-23

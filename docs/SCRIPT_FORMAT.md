@@ -68,9 +68,9 @@ Limits, read from the loader (`0x14C064`) and the control-code expander (`0x14E3
 - **126 bytes per string.** The length is a signed byte that includes the terminator. The longest original string is 46 bytes.
 - **Control codes must start at an even byte offset.** The expander reads two bytes at a time, so `Hi {name}` (offset 3) fails and `Hey {name}` (offset 4) works. This never comes up in Japanese, where every character is two bytes. The [halfwidth patch](HALFWIDTH_SYSTEM.md) removes this limit, but `mgs_tool.py` can't know whether you use it.
 - **No plain `%`.** Dialogue is used as a `printf` format string. Write the full-width `％`.
-- **63 bytes for a choice**, or the title above a list of choices. The engine copies them into 64-byte slots, after filling in any control codes. The longest original is 34 bytes.
+- **62 bytes for a choice**, or the title above a list of choices. The engine copies them into 64-byte slots and ends odd lengths with two NULs. Control codes are filled in first, with up to 16 bytes each. The longest original is 34 bytes.
 
-`mgs_tool.py` enforces all four, counting control codes as they are stored.
+`mgs_tool.py` enforces all four. It counts each control code in a choice as 16 bytes.
 
 There is no line-break code: each line on screen is its own string. With the halfwidth patch, a line has room for this many ASCII characters:
 
@@ -99,7 +99,7 @@ These are the instructions that shape a conversation. A *label* is an index into
 | `16` | | End of an if block. An `else` (`18`) or `else if` (`15`) may follow |
 | `18` | uint32 | Else; the offset is the end of its block |
 | `1A` | string, label | Choice, and where it leads |
-| `1C` | | Go to one of the labels listed with `1D` |
+| `1C` | | Go to one of the labels listed with `1D`. It tries them in order, each with a chance of weight / total, and starts over if all fail, so two equal weights give 67% and 33% |
 | `1D` | label, uint16 | Possible label and its weight |
 | `21`, `2F`, `55`, `72` | string | Text in other places, such as the real-world scenes and place names |
 | `26` | string | Title above a list of choices |
@@ -109,7 +109,7 @@ Offsets are relative to the sub-script. A condition is `value, comparison, value
 
 - **Value:** a type byte, then nothing (0), a float (1), or two uint16 (2–4). Type 3 is a game variable.
 - **Comparison:** 1 `==`, 2 `!=`, 3 `>`, 4 `<`, 5 `>=`, 6 `<=`. 7–12 are special tests with only a right-hand value.
-- **Join:** 1 end, 2 and, 3 or.
+- **Join:** 1 end, 2 and, 3 or. The engine works from left to right: `a or b and c` means `(a or b) and c`.
 
 `14`, `31` and `32` change a variable. Their operands are two values.
 
